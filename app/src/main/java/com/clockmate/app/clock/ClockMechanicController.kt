@@ -38,7 +38,10 @@ data class MechanicActorState(
     val bagBarCount: Int = 0,
     val bringingSpareBarsIn: Boolean = false,
     val carryingLoadedBagOut: Boolean = false,
-    val facingRight: Boolean = !isHelper
+    val facingRight: Boolean = !isHelper,
+    val edgeTravelMode: Int = 0, // -1 = entering from / exiting to LEFT outer edge, +1 = RIGHT outer edge, 0 = inside clock digit band
+    val edgeTravelFrac: Float = 1f, // 0f = completely off-screen beyond viewport edge, 1f = arrived at normalizedX inside digit band
+    val carryingFoldedLadder: Boolean = false // true while walking in/out carrying folded hooked ladder on shoulder (NEVER simultaneous with ladderVisible!)
 )
 
 data class ClockDigitRenderState(
@@ -97,16 +100,19 @@ class ClockMechanicController {
     )
 
     companion object {
-        const val PRE_ROLL_START_SECOND = 53.0f
-        const val POST_ROLL_END_SECOND = 1.4f
-        const val CHOREOGRAPHY_ROLLOVER_SEC = 7.0f
-        const val CHOREOGRAPHY_TOTAL_SEC = 8.4f
+        const val PRE_ROLL_START_SECOND = 52.2f
+        const val POST_ROLL_END_SECOND = 2.0f
+        const val CHOREOGRAPHY_ROLLOVER_SEC = 7.8f
+        const val CHOREOGRAPHY_TOTAL_SEC = 9.8f
 
-        private const val T_WALK_IN_END = 1.0f
-        private const val T_WORK_END = 6.95f
-        private const val T_ROLLOVER = 7.0f
-        private const val T_CELEBRATE_END = 7.4f
-        private const val T_WALK_OUT_END = 8.4f
+        private const val T_WALK_IN_ARRIVE = 1.20f
+        private const val T_WALK_IN_END = 1.45f
+        private const val T_ROLLOVER = CHOREOGRAPHY_ROLLOVER_SEC
+        private const val T_WORK_END = T_ROLLOVER - 0.05f
+        private const val T_CELEBRATE_END = T_ROLLOVER + 0.35f
+        private const val T_EXIT_CLIMB_DOWN_DUR = 0.32f
+        private const val T_EXIT_PACK_UP_DUR = 0.18f
+        private const val T_WALK_OUT_END = CHOREOGRAPHY_TOTAL_SEC
 
         fun evaluate(
             hour24: Int,
@@ -121,7 +127,7 @@ class ClockMechanicController {
         ): ClockDigitRenderState {
             val sec = secondFloat.coerceIn(0f, 59.999f)
 
-            // 1. Explicit preview playback takes top priority while within the 8.4s timeline.
+            // 1. Explicit preview playback takes top priority while within the 9.8s timeline.
             if (previewElapsedSec != null) {
                 val fromPair = previewFromTime ?: (hour24 to minute)
                 val toPair = previewToTime ?: SevenSegmentModel.advanceOneMinute(
@@ -174,7 +180,7 @@ class ClockMechanicController {
                 )
             }
 
-            // 3. Live minute rollover pre-roll (:53.0..:59.999) and exit wrap-up (:00.0..:01.4).
+            // 3. Live minute rollover pre-roll (:52.2..:59.999) and exit wrap-up (:00.0..:02.0).
             if (sec >= PRE_ROLL_START_SECOND) {
                 val fromPair = hour24 to minute
                 val toPair = SevenSegmentModel.advanceOneMinute(hour24, minute)
@@ -448,8 +454,7 @@ class ClockMechanicController {
             val finalBagBars = tasks.count { it is SegmentTask.RemoveToBag }
             val firstDigit = taskStartDigit(tasks.first())
             val firstX = SevenSegmentModel.digitAnchorX(firstDigit)
-            val entryX = if (isHelper) -0.08f else 1.08f
-            val exitX = if (isHelper) -0.10f else 1.10f
+            val edgeSide = if (isHelper) -1 else 1
             val toolboxBaseX = if (isHelper) {
                 (firstX - 0.08f).coerceAtLeast(0.04f)
             } else {
@@ -466,20 +471,25 @@ class ClockMechanicController {
                 toolboxBaseX = toolboxBaseX
             )
 
-            // Phase 1: Walk in from off-screen (carrying exact spare deficit if initialBagBars > 0)
-            // and place toolbag / parts cart + unfold ladder (0.0 .. 1.0).
+            // Phase 1: Walk smoothly from completely off-screen beyond the viewport edge carrying
+            // folded hooked ladder + toolbag/cart (0.0 .. 1.20), then set down toolbag/cart and
+            // hook/unfold ladder in place at the target digit (1.20 .. 1.45).
             if (t < T_WALK_IN_END) {
-                val p = smoothStep(t / T_WALK_IN_END)
-                val x = lerp(entryX, firstX, p)
+                val isWalkingFromEdge = t < T_WALK_IN_ARRIVE
+                val travelFrac = if (isWalkingFromEdge) {
+                    smoothStep((t / T_WALK_IN_ARRIVE).coerceIn(0f, 1f))
+                } else {
+                    1f
+                }
                 return MechanicActorState(
                     isHelper = isHelper,
                     action = MechanicAction.WALKING_IN,
                     targetDigitIndex = firstDigit,
-                    normalizedX = x,
+                    normalizedX = firstX,
                     climbProgress = 0f,
-                    ladderVisible = t >= 0.65f,
+                    ladderVisible = !isWalkingFromEdge,
                     ladderX = firstX,
-                    toolboxVisible = t >= 0.45f,
+                    toolboxVisible = !isWalkingFromEdge,
                     toolboxX = toolboxBaseX,
                     carriedSegment = null,
                     carriedSegmentProgress = 0f,
@@ -489,13 +499,16 @@ class ClockMechanicController {
                     carriedSegmentStart = null,
                     carriedSegmentDest = null,
                     bagBarCount = initialBagBars,
-                    bringingSpareBarsIn = initialBagBars > 0,
+                    bringingSpareBarsIn = isWalkingFromEdge && initialBagBars > 0,
                     carryingLoadedBagOut = false,
-                    facingRight = firstX >= entryX
+                    facingRight = isHelper,
+                    edgeTravelMode = if (isWalkingFromEdge) edgeSide else 0,
+                    edgeTravelFrac = travelFrac,
+                    carryingFoldedLadder = isWalkingFromEdge
                 )
             }
 
-            // Phase 2: Execute conserved tasks smoothly in sub-phases (1.0 .. 6.95).
+            // Phase 2: Execute conserved tasks smoothly in sub-phases (1.45 .. 7.75).
             if (t < T_WORK_END) {
                 val workFrac = ((t - T_WALK_IN_END) / (T_WORK_END - T_WALK_IN_END)).coerceIn(0f, 0.99999f)
                 val activeIdx = schedule.indexOfFirst { workFrac < it.endFrac }
@@ -535,7 +548,7 @@ class ClockMechanicController {
             val endActorX = if (endAtTop) endLadderX else toolboxBaseX
             val endClimb = if (endAtTop) 1f else 0f
 
-            // Brief final lock-in / bag-clasp beat right before :00.0 (6.95 .. 7.0).
+            // Brief final lock-in / bag-clasp beat right before :00.0 (7.75 .. 7.80).
             if (t < T_ROLLOVER) {
                 return MechanicActorState(
                     isHelper = isHelper,
@@ -560,7 +573,7 @@ class ClockMechanicController {
                 )
             }
 
-            // Phase 3: Brief satisfied nod / celebration at rollover (7.0 .. 7.4).
+            // Phase 3: Brief satisfied nod / celebration at rollover (7.80 .. 8.15).
             if (t < T_CELEBRATE_END) {
                 return MechanicActorState(
                     isHelper = isHelper,
@@ -585,50 +598,54 @@ class ClockMechanicController {
                 )
             }
 
-            // Phase 4: Climb down (if at top), pick up toolbag/cart (with any stashed surplus bars)
-            // and folded ladder, then walk smoothly off-screen (7.4 .. 8.4).
+            // Phase 4: Climb down (if at top), brief 0.18s pack-up beat (pick up bag/cart & fold
+            // ladder onto shoulder), then walk smoothly completely past the outer screen boundary
+            // (8.15 .. 9.80).
+            val climbDownEnd = if (endAtTop) T_CELEBRATE_END + T_EXIT_CLIMB_DOWN_DUR else T_CELEBRATE_END
+            val packUpEnd = climbDownEnd + T_EXIT_PACK_UP_DUR
+
             val climbProgress: Float
-            val currentX: Float
             val ladderVisible: Boolean
             val toolboxVisible: Boolean
+            val carryingFoldedLadder: Boolean
+            val carryingLoadedBagOut: Boolean
+            val edgeTravelMode: Int
+            val edgeTravelFrac: Float
 
-            if (endAtTop) {
-                val climbDownEnd = 7.82f
-                if (t < climbDownEnd) {
-                    val downFrac = smoothStep((t - T_CELEBRATE_END) / (climbDownEnd - T_CELEBRATE_END))
-                    climbProgress = 1f - downFrac
-                    currentX = endLadderX
-                    ladderVisible = true
-                    toolboxVisible = true
-                } else {
-                    val walkFrac = smoothStep((t - climbDownEnd) / (T_WALK_OUT_END - climbDownEnd))
-                    climbProgress = 0f
-                    currentX = lerp(endLadderX, exitX, walkFrac)
-                    ladderVisible = t < 7.95f
-                    toolboxVisible = t < 7.98f
-                }
+            if (t < climbDownEnd) {
+                val downFrac = smoothStep(((t - T_CELEBRATE_END) / T_EXIT_CLIMB_DOWN_DUR).coerceIn(0f, 1f))
+                climbProgress = 1f - downFrac
+                ladderVisible = true
+                toolboxVisible = true
+                carryingFoldedLadder = false
+                carryingLoadedBagOut = false
+                edgeTravelMode = 0
+                edgeTravelFrac = 1f
+            } else if (t < packUpEnd) {
+                climbProgress = 0f
+                ladderVisible = false
+                toolboxVisible = false
+                carryingFoldedLadder = true
+                carryingLoadedBagOut = finalBagBars > 0
+                edgeTravelMode = 0
+                edgeTravelFrac = 1f
             } else {
-                val packEnd = 7.62f
-                if (t < packEnd) {
-                    val packFrac = smoothStep((t - T_CELEBRATE_END) / (packEnd - T_CELEBRATE_END))
-                    climbProgress = 0f
-                    currentX = lerp(endActorX, toolboxBaseX, packFrac)
-                    ladderVisible = t < 7.55f
-                    toolboxVisible = t < 7.60f
-                } else {
-                    val walkFrac = smoothStep((t - packEnd) / (T_WALK_OUT_END - packEnd))
-                    climbProgress = 0f
-                    currentX = lerp(toolboxBaseX, exitX, walkFrac)
-                    ladderVisible = false
-                    toolboxVisible = false
-                }
+                val walkDur = (T_WALK_OUT_END - packUpEnd).coerceAtLeast(0.0001f)
+                val walkFrac = smoothStep(((t - packUpEnd) / walkDur).coerceIn(0f, 1f))
+                climbProgress = 0f
+                ladderVisible = false
+                toolboxVisible = false
+                carryingFoldedLadder = true
+                carryingLoadedBagOut = finalBagBars > 0
+                edgeTravelMode = edgeSide
+                edgeTravelFrac = (1f - walkFrac).coerceIn(0f, 1f)
             }
 
             return MechanicActorState(
                 isHelper = isHelper,
                 action = MechanicAction.WALKING_OUT,
                 targetDigitIndex = endDigit,
-                normalizedX = currentX,
+                normalizedX = endActorX,
                 climbProgress = climbProgress,
                 ladderVisible = ladderVisible,
                 ladderX = endLadderX,
@@ -643,8 +660,11 @@ class ClockMechanicController {
                 carriedSegmentDest = null,
                 bagBarCount = finalBagBars,
                 bringingSpareBarsIn = false,
-                carryingLoadedBagOut = finalBagBars > 0,
-                facingRight = exitX >= endLadderX
+                carryingLoadedBagOut = carryingLoadedBagOut,
+                facingRight = !isHelper,
+                edgeTravelMode = edgeTravelMode,
+                edgeTravelFrac = edgeTravelFrac,
+                carryingFoldedLadder = carryingFoldedLadder
             )
         }
 
@@ -1273,7 +1293,10 @@ class ClockMechanicController {
                     carriedSegmentProgress = 0f,
                     showSparks = false,
                     sparkSeed = 0,
-                    animTimeSec = animTimeSec
+                    animTimeSec = animTimeSec,
+                    edgeTravelMode = 1,
+                    edgeTravelFrac = 0f,
+                    carryingFoldedLadder = false
                 ),
                 helperMechanic = null,
                 isTransitionActive = false

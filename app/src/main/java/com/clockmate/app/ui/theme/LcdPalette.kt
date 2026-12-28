@@ -280,3 +280,29 @@ fun lerpLcdPalette(
         lampGlow = lerp(from.lampGlow, to.lampGlow, t)
     )
 }
+
+/**
+ * Returns a softly receded structural palette for static room walls, architecture, and
+ * background furniture so peak-contrast active actors (Buddy, Honda ADV 160, Clock Mechanics)
+ * and interactive glows pop cleanly with unmistakable 3-layer figure-ground separation.
+ */
+fun LcdPalette.decorPalette(): LcdPalette = if (!isNight) {
+    val mutedTone3 = lerp(tone2, tone3, 0.78f)
+    val mutedTone4 = lerp(tone3, tone4, 0.38f)
+    copy(
+        inkPrimary = mutedTone4,
+        inkSecondary = mutedTone3,
+        tone3 = mutedTone3,
+        tone4 = mutedTone4
+    )
+} else {
+    val mutedTone3 = lerp(tone2, tone3, 0.45f)
+    val mutedTone4 = lerp(tone2, tone3, 0.76f)
+    copy(
+        inkPrimary = mutedTone4,
+        inkSecondary = mutedTone3,
+        tone3 = mutedTone3,
+        tone4 = mutedTone4
+    )
+}
+

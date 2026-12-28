@@ -147,6 +147,106 @@ fun DrawScope.drawToneBitmap(
     }
 }
 
+private fun isToneCharOpaque(ch: Char): Boolean =
+    ch == '0' || ch == '1' || ch == '2' || ch == '3' || ch == '4' || ch == 'g'
+
+/**
+ * Stamps only the 1u 4-connected outer rim (every empty pixel orthogonally adjacent to an
+ * opaque bitmap pixel) using horizontal run merging for 60fps performance. Used by
+ * [drawToneBitmapWithHalo] and multi-part character sprites (Buddy & Mechanics) so a
+ * composite silhouette receives a single seamless outer halo with zero internal seams.
+ */
+private fun DrawScope.drawToneBitmapHaloOnly(
+    ox: Float,
+    oy: Float,
+    rows: Array<String>,
+    u: Float,
+    flipX: Boolean = false,
+    haloColor: Color,
+    alpha: Float = 1f
+) {
+    if (rows.isEmpty() || u <= 0f || alpha <= 0.001f) return
+    val a = alpha.coerceIn(0f, 1f)
+    val col = if (a < 0.999f) haloColor.copy(alpha = haloColor.alpha * a) else haloColor
+    if (col.alpha <= 0.001f) return
+
+    val snappedOx = ox.roundToInt().toFloat()
+    val snappedOy = oy.roundToInt().toFloat()
+
+    val rowCount = rows.size
+    var maxCols = 0
+    for (row in rows) {
+        if (row.length > maxCols) maxCols = row.length
+    }
+    if (maxCols == 0) return
+
+    fun isOpaque(r: Int, c: Int): Boolean {
+        if (r !in 0 until rowCount) return false
+        val row = rows[r]
+        if (c !in 0 until row.length) return false
+        return isToneCharOpaque(row[c])
+    }
+
+    fun isHaloCell(r: Int, c: Int): Boolean {
+        if (isOpaque(r, c)) return false
+        return isOpaque(r - 1, c) || isOpaque(r + 1, c) || isOpaque(r, c - 1) || isOpaque(r, c + 1)
+    }
+
+    for (r in -1..rowCount) {
+        var c = -1
+        while (c <= maxCols) {
+            if (!isHaloCell(r, c)) {
+                c++
+                continue
+            }
+            var runEnd = c + 1
+            while (runEnd <= maxCols && isHaloCell(r, runEnd)) {
+                runEnd++
+            }
+            val runW = runEnd - c
+            val gx = if (flipX) maxCols - runEnd else c
+            drawPx(snappedOx, snappedOy, gx, r, runW, 1, u, col)
+            c = runEnd
+        }
+    }
+}
+
+/**
+ * Renders a crisp 1u 4-connected outer rim halo in [haloColor] (`tone0` paper highlight in
+ * Day LCD; `tone0` obsidian cutout in Night Glow) with horizontal run merging, then draws
+ * the full 5-tone monochrome pixel-art bitmap sharply on top for figure-ground pop.
+ */
+fun DrawScope.drawToneBitmapWithHalo(
+    ox: Float,
+    oy: Float,
+    rows: Array<String>,
+    u: Float,
+    palette: LcdPalette,
+    flipX: Boolean = false,
+    haloColor: Color = palette.tone0,
+    alpha: Float = 1f
+) {
+    if (rows.isEmpty() || u <= 0f || alpha <= 0.001f) return
+    drawToneBitmapHaloOnly(
+        ox = ox,
+        oy = oy,
+        rows = rows,
+        u = u,
+        flipX = flipX,
+        haloColor = haloColor,
+        alpha = alpha
+    )
+    drawToneBitmap(
+        ox = ox,
+        oy = oy,
+        rows = rows,
+        u = u,
+        palette = palette,
+        flipX = flipX,
+        alpha = alpha
+    )
+}
+
 /**
  * Draws a 2x2 ordered Bayer dithered rectangle on the virtual pixel grid.
  * Matrix: `[[0, 2], [3, 1]]` evaluated on `(gx & 1, gy & 1)`:
@@ -1292,11 +1392,93 @@ fun DrawScope.drawBuddySprite(
         else -> 0
     }
 
-    // Subtle 1u floor contact shadow beneath planted feet
-    if (isSeated) {
-        px(9, 27, 6, 1, palette.tone3.copy(alpha = 0.35f))
+    // Resolve bitmaps & anchored coordinates up front so we can stamp a seamless unified 1u outer
+    // halo around the entire character silhouette with zero internal neck/waist seams!
+    val legsOx: Float
+    val legsOy: Float
+    val legsBmp: Array<String>
+    when {
+        state.isMoving -> {
+            legsOx = ox - u
+            legsOy = oy + 18 * u
+            legsBmp = BUDDY_WALK_LEGS_6F[walkFrame]
+        }
+        isCouchSeat -> {
+            legsOx = ox
+            legsOy = oy + 16 * u
+            legsBmp = BUDDY_LEGS_SEATED_COUCH
+        }
+        isSeated -> {
+            legsOx = ox
+            legsOy = oy + 16 * u
+            legsBmp = if (state.wearingPajamas) BUDDY_LEGS_SEATED_PAJAMA else BUDDY_LEGS_SEATED_CHAIR
+        }
+        else -> {
+            legsOx = ox
+            legsOy = oy + 18 * u
+            legsBmp = if (state.wearingPajamas) BUDDY_LEGS_STAND_PAJAMA else BUDDY_LEGS_STAND_DAY
+        }
+    }
+
+    val torsoBmp = if (state.wearingPajamas) BUDDY_TORSO_PAJAMA else BUDDY_TORSO_DAY
+    val torsoY = if (isSeated) (8 + breatheY) else (9 + breatheY)
+    val torsoOx = ox + (if (flipX) -torsoShiftX else torsoShiftX) * u
+    val torsoOy = oy + torsoY * u
+
+    val isBlinking = (state.animTimeSec % 4.2f) > 4.02f
+    val headBmp = when {
+        state.wearingHelmet -> BUDDY_HEAD_HELMET
+        act == BuddyActivity.WAKING_UP_STRETCH || act == BuddyActivity.STRETCHING_AT_WORK -> BUDDY_HEAD_YAWN
+        isBlinking -> BUDDY_HEAD_BLINK
+        else -> BUDDY_HEAD_OPEN
+    }
+    val headY = torsoY - 9
+    val headOy = oy + headY * u
+
+    val haloColor = palette.tone0
+    fun pxHalo(gx: Int, gy: Int, gw: Int, gh: Int) {
+        px(gx - 1, gy, gw + 2, gh, haloColor)
+        px(gx, gy - 1, gw, gh + 2, haloColor)
+    }
+
+    // --- 0. UNIFIED 1u CONTRASTING SILHOUETTE HALO (figure-ground separation over room furniture) ---
+    if (state.isMoving) {
+        val farArmDx = when (walkFrame) {
+            0 -> 3; 1 -> 4; 2 -> 0; 3 -> -2; 4 -> -3; else -> -1
+        }
+        pxHalo(6 + farArmDx, 10 + breatheY, 2, 5)
+    } else if (!isSeated &&
+        act != BuddyActivity.STRETCHING_AT_WORK &&
+        act != BuddyActivity.CHANGING_CLOTHES
+    ) {
+        pxHalo(3, 10 + breatheY, 2, 6)
+    }
+    drawToneBitmapHaloOnly(legsOx, legsOy, legsBmp, u, flipX = flipX, haloColor = haloColor)
+    drawToneBitmapHaloOnly(torsoOx, torsoOy, torsoBmp, u, flipX = flipX, haloColor = haloColor)
+    drawToneBitmapHaloOnly(torsoOx, headOy, headBmp, u, flipX = flipX, haloColor = haloColor)
+
+    // --- 0b. CRISP GROUNDED CONTACT SHADOW ELLIPSE/STRIP BENEATH FEET ---
+    val contactShadow = if (palette.isNight) {
+        palette.tone0.copy(alpha = 0.55f)
     } else {
-        px(3, 27, 10, 1, palette.tone3.copy(alpha = 0.42f))
+        palette.tone4.copy(alpha = 0.24f)
+    }
+    val softEdgeShadow = contactShadow.copy(alpha = contactShadow.alpha * 0.65f)
+    when {
+        isSeated -> {
+            px(9, 27, 6, 1, contactShadow)
+            px(10, 28, 4, 1, softEdgeShadow)
+        }
+        state.isMoving -> {
+            // Stepped pixel ellipse spanning stride beneath walking feet
+            px(1, 27, 14, 1, contactShadow)
+            px(3, 28, 10, 1, softEdgeShadow)
+        }
+        else -> {
+            // Crisp grounded pixel contact ellipse beneath standing boots
+            px(2, 27, 12, 1, contactShadow)
+            px(4, 28, 8, 1, softEdgeShadow)
+        }
     }
 
     // --- 1. FAR ARM (behind torso, shaded tone3) ---
@@ -1321,57 +1503,19 @@ fun DrawScope.drawBuddySprite(
     }
 
     // --- 2. LEGS & FEET ---
-    when {
-        state.isMoving -> {
-            drawToneBitmap(
-                ox = ox - u,
-                oy = oy + 18 * u,
-                rows = BUDDY_WALK_LEGS_6F[walkFrame],
-                u = u,
-                palette = palette,
-                flipX = flipX
-            )
-        }
-        isCouchSeat -> {
-            drawToneBitmap(
-                ox = ox,
-                oy = oy + 16 * u,
-                rows = BUDDY_LEGS_SEATED_COUCH,
-                u = u,
-                palette = palette,
-                flipX = flipX
-            )
-        }
-        isSeated -> {
-            val seatedLegs = if (state.wearingPajamas) BUDDY_LEGS_SEATED_PAJAMA else BUDDY_LEGS_SEATED_CHAIR
-            drawToneBitmap(
-                ox = ox,
-                oy = oy + 16 * u,
-                rows = seatedLegs,
-                u = u,
-                palette = palette,
-                flipX = flipX
-            )
-        }
-        else -> {
-            val legsBmp = if (state.wearingPajamas) BUDDY_LEGS_STAND_PAJAMA else BUDDY_LEGS_STAND_DAY
-            drawToneBitmap(
-                ox = ox,
-                oy = oy + 18 * u,
-                rows = legsBmp,
-                u = u,
-                palette = palette,
-                flipX = flipX
-            )
-        }
-    }
+    drawToneBitmap(
+        ox = legsOx,
+        oy = legsOy,
+        rows = legsBmp,
+        u = u,
+        palette = palette,
+        flipX = flipX
+    )
 
     // --- 3. TORSO ---
-    val torsoBmp = if (state.wearingPajamas) BUDDY_TORSO_PAJAMA else BUDDY_TORSO_DAY
-    val torsoY = if (isSeated) (8 + breatheY) else (9 + breatheY)
     drawToneBitmap(
-        ox = ox + (if (flipX) -torsoShiftX else torsoShiftX) * u,
-        oy = oy + torsoY * u,
+        ox = torsoOx,
+        oy = torsoOy,
         rows = torsoBmp,
         u = u,
         palette = palette,
@@ -1379,17 +1523,9 @@ fun DrawScope.drawBuddySprite(
     )
 
     // --- 4. HEAD (Blinking eyes, yawn, or adventure helmet) ---
-    val isBlinking = (state.animTimeSec % 4.2f) > 4.02f
-    val headBmp = when {
-        state.wearingHelmet -> BUDDY_HEAD_HELMET
-        act == BuddyActivity.WAKING_UP_STRETCH || act == BuddyActivity.STRETCHING_AT_WORK -> BUDDY_HEAD_YAWN
-        isBlinking -> BUDDY_HEAD_BLINK
-        else -> BUDDY_HEAD_OPEN
-    }
-    val headY = torsoY - 9
     drawToneBitmap(
-        ox = ox + (if (flipX) -torsoShiftX else torsoShiftX) * u,
-        oy = oy + headY * u,
+        ox = torsoOx,
+        oy = headOy,
         rows = headBmp,
         u = u,
         palette = palette,
@@ -1459,7 +1595,7 @@ fun DrawScope.drawBuddySprite(
             px(9 + torsoShiftX, bookY + 2, 3, 1, sleeveTone)
             val bookGx = 12 + torsoShiftX
             val drawBookX = if (flipX) gridW - bookGx - 5 else bookGx
-            drawToneBitmap(ox + drawBookX * u, oy + bookY * u, OPEN_BOOK_5X5, u, palette, flipX = flipX)
+            drawToneBitmapWithHalo(ox + drawBookX * u, oy + bookY * u, OPEN_BOOK_5X5, u, palette, flipX = flipX)
             // Subtle page shimmer
             if ((state.animTimeSec * 1.4f).toInt() % 3 == 0) {
                 px(bookGx + 1, bookY + 1, 1, 1, palette.tone2)
@@ -1538,7 +1674,7 @@ fun DrawScope.drawBuddySprite(
             val canGx = 10
             val canGy = 10
             val drawCanX = if (flipX) gridW - canGx - 8 else canGx
-            drawToneBitmap(ox + drawCanX * u, oy + canGy * u, WATERING_CAN_8X6, u, palette, flipX = flipX)
+            drawToneBitmapWithHalo(ox + drawCanX * u, oy + canGy * u, WATERING_CAN_8X6, u, palette, flipX = flipX)
 
             // Animated water droplets falling straight from spout tip (gx=17, gy=11) onto plant canopy (gy=14..21)!
             for (d in 0..3) {
@@ -1674,7 +1810,7 @@ private fun DrawScope.drawMugWithSteam(
     palette: LcdPalette
 ) {
     val drawX = if (flipX) gridW - gx - 5 else gx
-    drawToneBitmap(ox + drawX * u, oy + gy * u, COFFEE_MUG_5X4, u, palette, flipX = flipX)
+    drawToneBitmapWithHalo(ox + drawX * u, oy + gy * u, COFFEE_MUG_5X4, u, palette, flipX = flipX)
     // 3-frame staggered rising pixel steam wisps
     val sFrame = ((animTimeSec * 4.5f).toInt() % 3 + 3) % 3
     val steamCol1 = if (palette.isNight) palette.tone3 else palette.tone2
@@ -1722,7 +1858,7 @@ fun DrawScope.drawSleepingBuddyInBed(
 
     // 1. Sculpted sleeping head resting flush on the right-side pillow (when not hidden under blanket)
     if (!snoozed) {
-        drawToneBitmap(
+        drawToneBitmapWithHalo(
             ox = ox + 13 * u,
             oy = oy + 6 * u,
             rows = SLEEPING_HEAD_6X5,
@@ -1793,7 +1929,13 @@ fun DrawScope.drawSleepingBuddyInBed(
 // =============================================================================
 
 /**
- * Crisp pixel-snapped folding step-ladder (ZERO vector `drawLine`).
+ * Crisp pixel-snapped service ladder (ZERO vector `drawLine`) with a 1u contrasting `tone0`
+ * outer silhouette halo along rails, rungs, hooks, and base wheels so it pops cleanly over
+ * dark 7-segment LCD bars.
+ *
+ * When [hookedToRail] is true and not [folded], renders sleek curved steel library-ladder
+ * hooks gripping the clock rail at [topY] and subtle rolling caster wheels on the catwalk
+ * at [bottomY].
  */
 fun DrawScope.drawMechanicLadder(
     centerX: Float,
@@ -1801,7 +1943,8 @@ fun DrawScope.drawMechanicLadder(
     topY: Float,
     u: Float,
     palette: LcdPalette,
-    folded: Boolean = false
+    folded: Boolean = false,
+    hookedToRail: Boolean = false
 ) {
     if (u <= 0f) return
     val cx = centerX.roundToInt().toFloat()
@@ -1809,11 +1952,31 @@ fun DrawScope.drawMechanicLadder(
     val ty = topY.roundToInt().toFloat()
     val totalH = ((by - ty) / u).roundToInt().coerceAtLeast(10)
     val railHi = if (palette.isNight) palette.tone3 else palette.tone1
+    val hookHi = if (palette.isNight) palette.lampGlow else palette.tone0
+    val haloColor = palette.tone0
 
     if (folded) {
-        // Compact folded A-frame step-ladder resting cleanly on floor (used in ALARM_SNOOZE_LEAN)
+        // Compact folded hooked ladder resting cleanly on the catwalk (used in ALARM_SNOOZE_LEAN)
         val foldH = (totalH * 0.52f).roundToInt().coerceIn(12, 24)
         val oy = by - foldH * u
+
+        // 1. Crisp 1u outer halo pass
+        val topTilt = ((foldH - 1) * 2) / foldH.coerceAtLeast(1)
+        drawPx(cx, oy, -4 + topTilt, -2, 6, 3, u, haloColor)
+        for (row in 0 until foldH) {
+            val tilt = ((foldH - 1 - row) * 2) / foldH.coerceAtLeast(1)
+            val lx = -3 + tilt
+            drawPx(cx, oy, lx - 1, row, 5, 1, u, haloColor)
+        }
+        drawPx(cx, oy, -4, foldH - 2, 6, 3, u, haloColor)
+
+        // 2. Curved steel top hook clasp
+        val hookX = -3 + topTilt
+        drawPx(cx, oy, hookX, -1, 3, 1, u, palette.tone4)
+        drawPx(cx, oy, hookX + 1, -1, 1, 1, u, hookHi)
+        drawPx(cx, oy, hookX + 2, 0, 1, 1, u, palette.tone4)
+
+        // 3. Folded side rails & rungs
         for (row in 0 until foldH) {
             val tilt = ((foldH - 1 - row) * 2) / foldH.coerceAtLeast(1)
             val lx = -3 + tilt
@@ -1827,26 +1990,78 @@ fun DrawScope.drawMechanicLadder(
             drawPx(cx, oy, -3 + tilt, r, 4, 1, u, palette.tone4)
             r += 4
         }
-        // Rubber base foot
-        drawPx(cx, oy, -3, foldH - 1, 4, 1, u, palette.tone4)
+        // Compact base rolling foot
+        drawPx(cx, oy, -3, foldH - 2, 4, 2, u, palette.tone4)
+        drawPx(cx, oy, -2, foldH - 1, 1, 1, u, hookHi)
         return
     }
 
     val oy = by - totalH * u
-
-    // Rear A-frame stabilizer strut (shaded tone3, leaning back on right)
     val strutTopRow = (totalH * 0.14f).roundToInt().coerceAtLeast(2)
-    for (row in strutTopRow until totalH) {
-        val frac = (row - strutTopRow).toFloat() / (totalH - strutTopRow).coerceAtLeast(1)
-        val sx = 2 + (frac * 3.2f).roundToInt()
-        drawPx(cx, oy, sx, row, 1, 1, u, palette.tone3)
-    }
-    // Folding spreader brace bar at ~58% height
     val braceRow = (totalH * 0.58f).roundToInt()
-    drawPx(cx, oy, 2, braceRow, 3, 1, u, palette.tone3)
+
+    // --- 1. CRISP 1u CONTRASTING HALO PASS ALONG RAILS, RUNGS, HOOKS & BASE WHEELS ---
+    if (hookedToRail) {
+        // Halo around curved library-ladder top hooks & tie-bar
+        drawPx(cx, oy, -5, -4, 5, 5, u, haloColor)
+        drawPx(cx, oy, 0, -4, 5, 5, u, haloColor)
+        drawPx(cx, oy, -4, -1, 8, 3, u, haloColor)
+    } else {
+        // Halo around top tool cap & rear A-frame stabilizer strut
+        drawPx(cx, oy, -5, -1, 10, 3, u, haloColor)
+        for (row in strutTopRow until totalH) {
+            val frac = (row - strutTopRow).toFloat() / (totalH - strutTopRow).coerceAtLeast(1)
+            val sx = 2 + (frac * 3.2f).roundToInt()
+            drawPx(cx, oy, sx - 1, row, 3, 1, u, haloColor)
+        }
+        drawPx(cx, oy, 1, braceRow - 1, 5, 3, u, haloColor)
+    }
+
+    // Halo along left & right side rails (keeping open space between rungs transparent!)
+    for (row in 0 until totalH) {
+        val frac = row.toFloat() / totalH.coerceAtLeast(1)
+        val halfSpan = if (frac < 0.35f) 3 else 4
+        val leftX = -halfSpan
+        val rightX = halfSpan - 1
+        drawPx(cx, oy, leftX - 1, row, 4, 1, u, haloColor)
+        drawPx(cx, oy, rightX - 2, row, 4, 1, u, haloColor)
+    }
+    // Halo along horizontal rungs
+    run {
+        var r = 4
+        val rungLimit = if (hookedToRail) totalH - 3 else totalH - 1
+        while (r < rungLimit) {
+            val frac = r.toFloat() / totalH.coerceAtLeast(1)
+            val halfSpan = if (frac < 0.35f) 3 else 4
+            val rungW = halfSpan * 2 - 2
+            drawPx(cx, oy, -halfSpan, r - 2, rungW + 2, 4, u, haloColor)
+            r += 4
+        }
+    }
+    // Halo around rolling base wheels / feet
+    if (hookedToRail) {
+        drawPx(cx, oy, -6, totalH - 4, 5, 4, u, haloColor)
+        drawPx(cx, oy, 1, totalH - 4, 5, 4, u, haloColor)
+    } else {
+        drawPx(cx, oy, -6, totalH - 2, 5, 2, u, haloColor)
+        drawPx(cx, oy, 1, totalH - 2, 7, 2, u, haloColor)
+    }
+
+    // --- 2. FOREGROUND 5-TONE LADDER GEOMETRY ---
+    if (!hookedToRail) {
+        // Rear A-frame stabilizer strut (shaded tone3, leaning back on right)
+        for (row in strutTopRow until totalH) {
+            val frac = (row - strutTopRow).toFloat() / (totalH - strutTopRow).coerceAtLeast(1)
+            val sx = 2 + (frac * 3.2f).roundToInt()
+            drawPx(cx, oy, sx, row, 1, 1, u, palette.tone3)
+        }
+        // Folding spreader brace bar at ~58% height
+        drawPx(cx, oy, 2, braceRow, 3, 1, u, palette.tone3)
+    }
 
     // Main climbing side rails (gently tapering 1u inward toward top)
-    for (row in 0 until totalH) {
+    val railBottomRow = if (hookedToRail) (totalH - 2).coerceAtLeast(2) else totalH
+    for (row in 0 until railBottomRow) {
         val frac = row.toFloat() / totalH.coerceAtLeast(1)
         val halfSpan = if (frac < 0.35f) 3 else 4
         val leftX = -halfSpan
@@ -1859,13 +2074,31 @@ fun DrawScope.drawMechanicLadder(
         drawPx(cx, oy, rightX - 1, row, 1, 1, u, railHi)
     }
 
-    // Top tool cap platform
-    drawPx(cx, oy, -4, 0, 8, 1, u, palette.tone4)
-    drawPx(cx, oy, -3, 1, 6, 1, u, palette.tone2)
+    if (hookedToRail) {
+        // Sleek curved steel library-ladder hooks gripping the clock rail at topY!
+        // Left hook (arches up from left rail at x=-3..-2 over the rail lip at x=-4)
+        drawPx(cx, oy, -3, -2, 2, 2, u, palette.tone4)
+        drawPx(cx, oy, -4, -3, 3, 1, u, palette.tone4)
+        drawPx(cx, oy, -4, -2, 1, 2, u, palette.tone4)
+        drawPx(cx, oy, -3, -2, 1, 1, u, hookHi)
+        // Right hook (symmetric arch at x=1..3)
+        drawPx(cx, oy, 1, -2, 2, 2, u, palette.tone4)
+        drawPx(cx, oy, 1, -3, 3, 1, u, palette.tone4)
+        drawPx(cx, oy, 3, -2, 1, 2, u, palette.tone4)
+        drawPx(cx, oy, 2, -2, 1, 1, u, hookHi)
+        // Top steel tie-bar joining both rail hooks
+        drawPx(cx, oy, -3, 0, 6, 1, u, palette.tone4)
+        drawPx(cx, oy, -2, 1, 4, 1, u, palette.tone2)
+    } else {
+        // Top tool cap platform
+        drawPx(cx, oy, -4, 0, 8, 1, u, palette.tone4)
+        drawPx(cx, oy, -3, 1, 6, 1, u, palette.tone2)
+    }
 
     // Horizontal pixel rungs every 4u with top metallic highlight lip
     var r = 4
-    while (r < totalH - 1) {
+    val rungLimit = if (hookedToRail) totalH - 3 else totalH - 1
+    while (r < rungLimit) {
         val frac = r.toFloat() / totalH.coerceAtLeast(1)
         val halfSpan = if (frac < 0.35f) 3 else 4
         val rungW = halfSpan * 2 - 2
@@ -1874,10 +2107,22 @@ fun DrawScope.drawMechanicLadder(
         r += 4
     }
 
-    // Rubber feet pads flush on bottomY
-    drawPx(cx, oy, -5, totalH - 1, 3, 1, u, palette.tone4)
-    drawPx(cx, oy, 2, totalH - 1, 3, 1, u, palette.tone4)
-    drawPx(cx, oy, 5, totalH - 1, 2, 1, u, palette.tone3)
+    if (hookedToRail) {
+        // Subtle rolling caster wheels resting flush on the catwalk at bottomY
+        // Left rolling wheel (-5..-3, totalH-3..totalH-1)
+        drawPx(cx, oy, -5, totalH - 3, 3, 3, u, palette.tone4)
+        drawPx(cx, oy, -4, totalH - 2, 1, 1, u, hookHi)
+        drawPx(cx, oy, -5, totalH - 3, 1, 1, u, palette.tone2)
+        // Right rolling wheel (2..4, totalH-3..totalH-1)
+        drawPx(cx, oy, 2, totalH - 3, 3, 3, u, palette.tone4)
+        drawPx(cx, oy, 3, totalH - 2, 1, 1, u, hookHi)
+        drawPx(cx, oy, 4, totalH - 3, 1, 1, u, palette.tone2)
+    } else {
+        // Rubber feet pads flush on bottomY
+        drawPx(cx, oy, -5, totalH - 1, 3, 1, u, palette.tone4)
+        drawPx(cx, oy, 2, totalH - 1, 3, 1, u, palette.tone4)
+        drawPx(cx, oy, 5, totalH - 1, 2, 1, u, palette.tone3)
+    }
 }
 
 // Primary Mechanic open canvas/steel toolbag foreground (16w x 12h, top rows 0..3 open for protruding bars!)
@@ -1933,9 +2178,14 @@ fun DrawScope.drawMechanicToolbox(
     val gridH = if (isCart) 14 else 12
     val ox = (centerX - gridW * 0.5f * u).roundToInt().toFloat()
     val oy = (floorY - gridH * u).roundToInt().toFloat()
+    val bagRows = if (isCart) MECHANIC_PARTS_CART_20X14 else MECHANIC_TOOLBAG_16X12
+
+    // 1. Unified 1u outer halo for protruding bars + bag/cart silhouette
+    drawToneBitmapHaloOnly(ox, oy, bagRows, u, haloColor = palette.tone0)
 
     // Subtle floor contact shadow
-    drawPx(ox, oy, 2, gridH - 1, gridW - 4, 1, u, palette.tone3.copy(alpha = 0.42f))
+    val shadowCol = if (palette.isNight) palette.tone0.copy(alpha = 0.55f) else palette.tone4.copy(alpha = 0.24f)
+    drawPx(ox, oy, 2, gridH - 1, gridW - 4, 1, u, shadowCol)
 
     // Draw exact `bars` miniature hexagonal 7-segment bars sticking cleanly out of open bag/cart mouth!
     if (bars > 0) {
@@ -1954,6 +2204,8 @@ fun DrawScope.drawMechanicToolbox(
                 else -> 0
             }
             val topY = if (i % 2 == 0) 0 else 1
+            // Crisp 1u halo around protruding miniature bar
+            drawPx(ox, oy, slotX + lean - 2, topY, 4, 4, u, palette.tone0)
             // Tapered miniature hexagonal 7-segment bar silhouette
             drawPx(ox, oy, slotX + lean, topY, 1, 1, u, palette.tone4)
             drawPx(ox, oy, slotX + lean - 1, topY + 1, 2, 2, u, palette.tone4)
@@ -1967,7 +2219,7 @@ fun DrawScope.drawMechanicToolbox(
     drawToneBitmap(
         ox = ox,
         oy = oy,
-        rows = if (isCart) MECHANIC_PARTS_CART_20X14 else MECHANIC_TOOLBAG_16X12,
+        rows = bagRows,
         u = u,
         palette = palette
     )
@@ -2214,8 +2466,26 @@ private val MECH_LEGS_CROUCH: Array<String> = arrayOf(
     "...434...44144.."
 )
 
+// Folded hooked library ladder carried diagonally across mechanic's shoulder (24w x 12h at ox - 4u, oy + 5u)
+// Front-right curved steel hook extends ahead of cap; rungs & rolling base wheel trail cleanly behind back.
+private val MECH_FOLDED_LADDER_SHOULDER: Array<String> = arrayOf(
+    "....................444.",
+    "...................41044",
+    ".................4444.44",
+    "..............4441244...",
+    "...........444124434....",
+    "........4441244344......",
+    ".....4441244344.........",
+    "..4441244344............",
+    ".41244344...............",
+    "444344..................",
+    "4044....................",
+    ".44....................."
+)
+
 /**
- * Draws the `16w x 26h` fine-pixel shaded Clock Mechanic (Primary or Helper).
+ * Draws the `16w x 26h` fine-pixel shaded Clock Mechanic (Primary or Helper) with a crisp 1u
+ * contrasting silhouette halo and optional shoulder-carried folded hooked ladder.
  *
  * STRICT SINGLE-SOURCE BAR RULE:
  * Never draws [MechanicActorState.carriedSegment] — `SevenSegmentCanvas` draws all in-flight
@@ -2241,9 +2511,18 @@ fun DrawScope.drawMechanicActor(
         drawPx(ox, oy, drawX, gy, gw, gh, u, color)
     }
 
+    val haloColor = palette.tone0
+    fun pxHalo(gx: Int, gy: Int, gw: Int, gh: Int) {
+        px(gx - 1, gy, gw + 2, gh, haloColor)
+        px(gx, gy - 1, gw, gh + 2, haloColor)
+    }
+
     val act = actor.action
+    // During stationary setup/pack-up beats (edgeTravelMode == 0 with WALKING_IN/WALKING_OUT),
+    // keep the mechanic planted rather than walking in place.
     val isWalking = (act == MechanicAction.WALKING_IN || act == MechanicAction.WALKING_OUT) &&
-        actor.climbProgress <= 0.02f
+        actor.climbProgress <= 0.02f &&
+        actor.edgeTravelMode != 0
     val isCrouched = act == MechanicAction.STASHING_IN_BAG || act == MechanicAction.FETCHING_FROM_BAG
     val isClimbing = act == MechanicAction.CLIMBING_LADDER ||
         (act == MechanicAction.WALKING_OUT && actor.climbProgress > 0.02f) ||
@@ -2259,8 +2538,12 @@ fun DrawScope.drawMechanicActor(
     val isSnoozeLean = act == MechanicAction.ALARM_SNOOZE_LEAN
     val isCelebrating = act == MechanicAction.CELEBRATING
 
-    // Distance-coupled 6-frame walk cycle (coupled to normalizedX so feet never skate)
-    val walkPhase = (abs(actor.normalizedX) * 7.5f + actor.animTimeSec * 0.15f)
+    // Distance-coupled 6-frame walk cycle (coupled to edgeTravelFrac during off-screen travel so feet never skate)
+    val walkPhase = if (actor.edgeTravelMode != 0) {
+        actor.edgeTravelFrac * 5.5f
+    } else {
+        abs(actor.normalizedX) * 7.5f + actor.animTimeSec * 0.15f
+    }
     val walkFrame = (floor(walkPhase * 6f).toInt() % 6 + 6) % 6
     val climbFrame = (floor(actor.climbProgress * 8f).toInt() % 4 + 4) % 4
 
@@ -2272,11 +2555,71 @@ fun DrawScope.drawMechanicActor(
         else -> 0
     }
 
-    // 1. Slung Toolbag behind mechanic ONLY while floor toolbox is NOT drawn (single-source conservation!)
     val showCarriedBag = !actor.toolboxVisible && (
         (act == MechanicAction.WALKING_IN && actor.bringingSpareBarsIn) ||
             (act == MechanicAction.WALKING_OUT && actor.carryingLoadedBagOut)
         )
+
+    // Resolve legs, torso, and head bitmaps up front for a seamless unified 1u outer halo
+    val legsOx: Float
+    val legsOy: Float
+    val legsBmp: Array<String>
+    when {
+        isCrouched -> {
+            legsOx = ox
+            legsOy = oy + 19 * u
+            legsBmp = MECH_LEGS_CROUCH
+        }
+        isClimbing -> {
+            legsOx = ox
+            legsOy = oy + 17 * u
+            legsBmp = MECH_CLIMB_LEGS_4F[climbFrame]
+        }
+        isWalking -> {
+            legsOx = ox - u
+            legsOy = oy + 17 * u
+            legsBmp = MECH_WALK_LEGS_6F[walkFrame]
+        }
+        else -> {
+            legsOx = ox
+            legsOy = oy + 17 * u
+            legsBmp = MECH_LEGS_STAND
+        }
+    }
+    val torsoBmp = if (actor.isHelper) MECH_TORSO_HELPER else MECH_TORSO_PRIMARY
+    val torsoOy = oy + (9 + bodyBob) * u
+    val headBmp = when {
+        actor.isHelper -> MECH_HEAD_HELPER
+        isSnoozeLean -> MECH_HEAD_PRIMARY_DROWSY
+        else -> MECH_HEAD_PRIMARY
+    }
+    val headOy = oy + bodyBob * u
+
+    // --- 0. UNIFIED 1u CONTRASTING SILHOUETTE HALO ---
+    if (showCarriedBag) {
+        val bagGy = 11 + bodyBob
+        pxHalo(0, bagGy, 5, 5)
+    }
+    when {
+        isWalking -> {
+            val farDx = when (walkFrame) {
+                0 -> 3; 1 -> 4; 2 -> 0; 3 -> -2; 4 -> -3; else -> -1
+            }
+            pxHalo(6 + farDx, 10 + bodyBob, 2, 5)
+        }
+        isCarryingAloft -> pxHalo(5, 2 + bodyBob, 2, 9)
+        isTransferring -> pxHalo(10, 5 + bodyBob, 2, 6)
+        isClimbing -> {
+            val climbReach = if (climbFrame == 0 || climbFrame == 1) -2 else 1
+            pxHalo(3, 7 + climbReach, 2, 5)
+        }
+        !isCrouched -> pxHalo(3, 10 + bodyBob, 2, 5)
+    }
+    drawToneBitmapHaloOnly(legsOx, legsOy, legsBmp, u, flipX = flipX, haloColor = haloColor)
+    drawToneBitmapHaloOnly(ox, torsoOy, torsoBmp, u, flipX = flipX, haloColor = haloColor)
+    drawToneBitmapHaloOnly(ox, headOy, headBmp, u, flipX = flipX, haloColor = haloColor)
+
+    // --- 1. Slung Toolbag behind mechanic ONLY while floor toolbox is NOT drawn (single-source conservation!) ---
     if (showCarriedBag) {
         val bagBars = actor.bagBarCount.coerceIn(0, 6)
         val bagGx = 0
@@ -2286,6 +2629,7 @@ fun DrawScope.drawMechanicActor(
         for (b in 0 until bagBars) {
             val bx = bagGx + 1 + (b % 3)
             val by = bagGy - 3 - (b / 3)
+            pxHalo(bx, by, 1, 3)
             px(bx, by, 1, 3, palette.tone4)
             px(bx, by + 1, 1, 1, barHi)
         }
@@ -2298,12 +2642,21 @@ fun DrawScope.drawMechanicActor(
         px(4, 10 + bodyBob, 2, 2, palette.tone4)
     }
 
-    // 2. Floor contact shadow when grounded
+    // --- 2. Grounded catwalk contact shadow when standing/walking ---
     if (actor.climbProgress < 0.05f) {
-        px(3, 25, 10, 1, palette.tone3.copy(alpha = 0.40f))
+        val shadowCol = if (palette.isNight) {
+            palette.tone0.copy(alpha = 0.55f)
+        } else {
+            palette.tone4.copy(alpha = 0.24f)
+        }
+        if (isWalking) {
+            px(1, 25, 14, 1, shadowCol)
+        } else {
+            px(2, 25, 12, 1, shadowCol)
+        }
     }
 
-    // 3. Far arm (behind torso)
+    // --- 3. Far arm (behind torso) ---
     if (isWalking) {
         val farDx = when (walkFrame) {
             0 -> 3; 1 -> 4; 2 -> 0; 3 -> -2; 4 -> -3; else -> -1
@@ -2327,41 +2680,42 @@ fun DrawScope.drawMechanicActor(
         px(3, 11 + bodyBob, 1, 3, palette.tone3)
     }
 
-    // 4. Legs
-    when {
-        isCrouched -> {
-            drawToneBitmap(ox, oy + 19 * u, MECH_LEGS_CROUCH, u, palette, flipX = flipX)
-        }
-        isClimbing -> {
-            drawToneBitmap(ox, oy + 17 * u, MECH_CLIMB_LEGS_4F[climbFrame], u, palette, flipX = flipX)
-        }
-        isWalking -> {
-            drawToneBitmap(ox - u, oy + 17 * u, MECH_WALK_LEGS_6F[walkFrame], u, palette, flipX = flipX)
-        }
-        isSnoozeLean -> {
-            // Relaxed crossed legs leaning against folded ladder
-            drawToneBitmap(ox, oy + 17 * u, MECH_LEGS_STAND, u, palette, flipX = flipX)
-            px(6, 22, 4, 2, palette.tone3)
-        }
-        else -> {
-            drawToneBitmap(ox, oy + 17 * u, MECH_LEGS_STAND, u, palette, flipX = flipX)
-        }
+    // --- 4. Legs ---
+    drawToneBitmap(legsOx, legsOy, legsBmp, u, palette, flipX = flipX)
+    if (isSnoozeLean) {
+        // Relaxed crossed legs leaning against folded ladder
+        px(6, 22, 4, 2, palette.tone3)
     }
 
-    // 5. Torso (Primary overalls vs Helper utility vest)
-    val torsoBmp = if (actor.isHelper) MECH_TORSO_HELPER else MECH_TORSO_PRIMARY
-    drawToneBitmap(ox, oy + (9 + bodyBob) * u, torsoBmp, u, palette, flipX = flipX)
+    // --- 5. Torso (Primary overalls vs Helper utility vest) ---
+    drawToneBitmap(ox, torsoOy, torsoBmp, u, palette, flipX = flipX)
 
-    // 6. Head + Cap / Striped Beanie
-    val headBmp = when {
-        actor.isHelper -> MECH_HEAD_HELPER
-        isSnoozeLean -> MECH_HEAD_PRIMARY_DROWSY
-        else -> MECH_HEAD_PRIMARY
+    // --- 6. Head + Cap / Striped Beanie ---
+    drawToneBitmap(ox, headOy, headBmp, u, palette, flipX = flipX)
+
+    // --- 6b. Shoulder-carried folded hooked ladder while arriving/departing off-screen ---
+    if (actor.carryingFoldedLadder) {
+        drawToneBitmapWithHalo(
+            ox = ox - 4 * u,
+            oy = oy + (5 + bodyBob) * u,
+            rows = MECH_FOLDED_LADDER_SHOULDER,
+            u = u,
+            palette = palette,
+            flipX = flipX,
+            haloColor = haloColor
+        )
     }
-    drawToneBitmap(ox, oy + bodyBob * u, headBmp, u, palette, flipX = flipX)
 
-    // 7. Near Arm, Wrench, Sparks & Shockwaves (NO carriedSegment bar drawn here!)
+    // --- 7. Near Arm, Wrench, Sparks & Shockwaves (NO carriedSegment bar drawn here!) ---
     when {
+        actor.carryingFoldedLadder -> {
+            // Bent near arm & gloved hand steadying the folded hooked ladder resting on his shoulder
+            px(7, 11 + bodyBob, 2, 3, palette.tone4)
+            px(8, 10 + bodyBob, 3, 2, palette.tone4)
+            px(8, 11 + bodyBob, 1, 2, palette.tone2)
+            px(9, 10 + bodyBob, 2, 1, palette.tone1)
+        }
+
         isCarryingAloft -> {
             // Both hands reaching cleanly up to mechanicHandOffsetU(actor) == (dir*1, -24.5) -> gx=9, gy=1..2
             px(9, 2 + bodyBob, 2, 9, palette.tone4)

@@ -15,8 +15,9 @@ import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.WeatherCondition
 import com.clockmate.app.model.WeatherState
-import com.clockmate.app.ui.theme.LcdPalette
+import com.clockmate.app.ui.theme.*
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -463,11 +464,25 @@ object LivingDioramaCanvas {
         drawRect(palette.tone3, Offset(leftPx, camera.yUp(3f)), Size(spanW, u))
         drawRect(palette.tone2, Offset(leftPx, camera.yUp(2f)), Size(spanW, 2f * u))
 
-        // 4) Ceiling Crown Molding / 4u Timber Ceiling Slab (58u..62u)
+        // 4) Unified Catwalk Recess Shadow / Split-View 4u Timber Ceiling Slab (58u..62u)
         if (isUnifiedMode) {
-            val crownY = camera.roomTopY
-            drawRect(palette.tone2, Offset(leftPx, crownY), Size(spanW, 2f * u))
-            drawRect(palette.tone3.copy(alpha = 0.65f), Offset(leftPx, crownY + 2f * u), Size(spanW, u))
+            val topShadowY = stageRect.top.roundToInt().toFloat()
+            val shadowLineH = max(1f, u)
+            drawRect(
+                color = palette.tone3.copy(alpha = if (palette.isNight) 0.30f else 0.20f),
+                topLeft = Offset(leftPx, topShadowY),
+                size = Size(spanW, shadowLineH)
+            )
+            drawBayerDitherRect(
+                left = leftPx,
+                top = topShadowY + shadowLineH,
+                width = spanW,
+                height = 2f * u,
+                u = u,
+                color = palette.tone3,
+                level = 1,
+                alpha = if (palette.isNight) 0.18f else 0.14f
+            )
         } else {
             val slabTopY = camera.slabTopY
             // 4u solid architectural ceiling slab separating interior from exterior roof/sky
@@ -1197,15 +1212,16 @@ object LivingDioramaCanvas {
         val floorY = camera.floorY
         val worldL = camera.worldLeftPx
         val worldR = worldL + camera.worldWidthPx
+        val bgPalette = roomPalette.decorPalette()
 
         // 0) Exterior Architectural Cutaway in Adaptive Split View (above 62u slab)
         if (!isUnifiedMode) {
-            drawOfficeExteriorCutaway(stageRect, camera, weather, roomPalette, animTimeSec)
+            drawOfficeExteriorCutaway(stageRect, camera, weather, bgPalette, animTimeSec)
         }
 
         // 1) Room Walls, Beadboard Wainscoting, Ceiling Slab, Floorboards & Woven Rug
-        drawInteriorBackdrop(worldL, worldR, stageRect, camera, roomPalette, isUnifiedMode)
-        drawWoodenFloorboards(worldL, worldR, stageRect, camera, roomPalette)
+        drawInteriorBackdrop(worldL, worldR, stageRect, camera, bgPalette, isUnifiedMode)
+        drawWoodenFloorboards(worldL, worldR, stageRect, camera, bgPalette)
 
         val chairX = camera.xAt(0.345f)
         val deskLeftX = (chairX + 5f * u).roundToInt().toFloat()
@@ -1214,20 +1230,20 @@ object LivingDioramaCanvas {
             leftPx = chairX - 10f * u,
             rightPx = deskLeftX + 31f * u,
             camera = camera,
-            palette = roomPalette
+            palette = bgPalette
         )
 
         // 2) Wall Decor, Corkboard, Shelves, Eye-Level Window & Exit Door
         // Left Framed Wall Art (0.055f, 24u..36u)
-        drawOfficeWallArt(camera.xAt(0.055f), camera, roomPalette)
+        drawOfficeWallArt(camera.xAt(0.055f), camera, bgPalette)
 
         // Coffee Bar Upper Wall Shelf (29u..38u) & Mug Rail (25u..29u)
         // Anchored 17u left of COFFEE_X (0.215f -> ~0.146f at 248u) so Buddy always stands cleanly beside the spout!
         val coffeeBarX = (camera.xAt(0.215f) - 17f * u).roundToInt().toFloat()
-        drawOfficeCoffeeWallShelf(coffeeBarX, camera, roomPalette)
+        drawOfficeCoffeeWallShelf(coffeeBarX, camera, bgPalette)
 
         // Corkboard above Work Desk (27u..38u)
-        drawOfficeCorkboard(deskCenterX, camera, roomPalette)
+        drawOfficeCorkboard(deskCenterX, camera, bgPalette)
 
         // Eye-Level Framed Office Window (0.585f, 16u..38u) with open stretch floor underneath!
         val winCenterX = camera.xAt(0.585f)
@@ -1239,7 +1255,7 @@ object LivingDioramaCanvas {
             u = u,
             weather = weather,
             animTimeSec = animTimeSec,
-            palette = roomPalette,
+            palette = bgPalette,
             drawCurtains = true,
             drawSillPlant = true
         )
@@ -1250,22 +1266,22 @@ object LivingDioramaCanvas {
         val leftBreakChairX = (bistroTableX - 11f * u).roundToInt().toFloat()
 
         // Floating Wooden Bookshelf + Hanging Ivy above Break Table (30u..40u)
-        drawOfficeBookshelfWithIvy(bistroTableX, camera, roomPalette)
+        drawOfficeBookshelfWithIvy(bistroTableX, camera, bgPalette)
 
         // Paneled Office Exit Door (0.910f, 0u..36u + EXIT plaque 37u..42u)
-        drawOfficeExitDoor(camera.xAt(0.910f), camera, roomPalette)
+        drawOfficeExitDoor(camera.xAt(0.910f), camera, bgPalette)
 
-        // 3) Back Furniture Layer (drawn BEHIND Buddy!)
+        // 3) Back Furniture Layer (drawn BEHIND Buddy in receded bgPalette!)
         val isBrewing = buddyState.activity == BuddyActivity.BREWING_COFFEE && !buddyState.isMoving
-        drawOfficeCoffeeBarCabinet(coffeeBarX, camera, roomPalette, isBrewing, animTimeSec)
+        drawOfficeCoffeeBarCabinet(coffeeBarX, camera, bgPalette, roomPalette, isBrewing, animTimeSec)
 
         val isTyping = buddyState.activity == BuddyActivity.TYPING_AT_DESK && !buddyState.isMoving
-        drawOfficeWorkDeskBack(deskLeftX, camera, roomPalette, isTyping, animTimeSec)
-        drawOfficeWorkChairBack(chairX, camera, roomPalette)
+        drawOfficeWorkDeskBack(deskLeftX, camera, bgPalette, roomPalette, isTyping, animTimeSec)
+        drawOfficeWorkChairBack(chairX, camera, bgPalette)
 
         // Floor Monstera Plant (0.505f, guaranteed clear of desk right edge)
         val monsteraX = max(camera.xAt(0.505f), deskLeftX + 33f * u).roundToInt().toFloat()
-        drawFloorMonsteraPlant(monsteraX, camera, roomPalette, rustleShiftU = 0)
+        drawFloorMonsteraPlant(monsteraX, camera, bgPalette, rustleShiftU = 0)
 
         // Break Bistro Table & Cushioned Chairs (Back layer)
         val hasLunch = buddyState.activity == BuddyActivity.BREAK_EATING_LUNCH
@@ -1274,11 +1290,11 @@ object LivingDioramaCanvas {
             tableX = bistroTableX,
             rightChairX = rightBreakChairX,
             camera = camera,
-            palette = roomPalette,
+            palette = bgPalette,
             hasLunch = hasLunch
         )
 
-        // 4) Autonomous Buddy Character
+        // 4) Autonomous Buddy Character (full peak-contrast palette!)
         val buddyX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f))
         drawBuddySprite(
             footX = buddyX,
@@ -1290,8 +1306,8 @@ object LivingDioramaCanvas {
 
         // 5) Foreground Overlap Layer (Chair near armrest & desk front lip IN FRONT of seated Buddy!)
         if (isTyping) {
-            drawOfficeWorkChairForegroundArm(chairX, camera, roomPalette)
-            drawOfficeWorkDeskForeground(deskLeftX, camera, roomPalette, isTyping = true)
+            drawOfficeWorkChairForegroundArm(chairX, camera, bgPalette)
+            drawOfficeWorkDeskForeground(deskLeftX, camera, bgPalette, isTyping = true)
         }
         val seatedAtBreak = !buddyState.isMoving && (
             buddyState.activity == BuddyActivity.BREAK_EATING_LUNCH ||
@@ -1300,13 +1316,14 @@ object LivingDioramaCanvas {
                     buddyState.activity == BuddyActivity.SIPPING_COFFEE)
             )
         if (seatedAtBreak) {
-            drawOfficeBreakChairForegroundArm(rightBreakChairX, camera, roomPalette)
+            drawOfficeBreakChairForegroundArm(rightBreakChairX, camera, bgPalette)
         }
 
-        // 6) Hanging Pendant Lamps (47u..58u) & Emissive Bayer-Dithered Lamp Cones
+        // 6) Hanging Pendant Lamps (47u..58u) & Emissive Bayer-Dithered Lamp Cones (full contrast glow!)
         val lampIntensity = 1f + backlightBoost.coerceIn(0f, 1f) * 0.35f
-        drawHangingPendantLamp(coffeeBarX, camera, roomPalette, isOn = true, intensity = lampIntensity)
-        drawHangingPendantLamp(bistroTableX, camera, roomPalette, isOn = true, intensity = lampIntensity)
+        val pendantCeilY = if (isUnifiedMode) stageRect.top.roundToInt().toFloat() else camera.roomTopY
+        drawHangingPendantLamp(coffeeBarX, pendantCeilY, camera, bgPalette, roomPalette, isOn = true, intensity = lampIntensity)
+        drawHangingPendantLamp(bistroTableX, pendantCeilY, camera, bgPalette, roomPalette, isOn = true, intensity = lampIntensity)
         // Banker desk lamp angled light pool onto keyboard & desk mug
         drawLampGlowCone(
             apexX = (deskLeftX + 21f * u).roundToInt().toFloat(),
@@ -1395,6 +1412,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         isBrewing: Boolean,
         animTimeSec: Float
     ) {
@@ -1429,9 +1447,9 @@ object LivingDioramaCanvas {
         drawBox(emX, emTopY, 0, 0, 11, 9, u, fill = palette.tone3, stroke = palette.tone4)
         drawPx(emX, emTopY, 1, 1, 9, 2, u, palette.tone2) // upper boiler trim
         drawPx(emX, emTopY, 2, 1, 2, 2, u, palette.tone0) // pressure gauge dial
-        // Blinking power LED
+        // Blinking power LED (full peak-contrast highlight!)
         val ledOn = isBrewing && sin(animTimeSec * 9f) > -0.2f
-        drawPx(emX, emTopY, 8, 1, 1, 1, u, if (ledOn) palette.lampGlow else palette.tone0)
+        drawPx(emX, emTopY, 8, 1, 1, 1, u, if (ledOn) activePalette.lampGlow else palette.tone0)
         // Brew recess (open on right-center)
         drawPx(emX, emTopY, 3, 3, 6, 5, u, palette.tone1)
         drawPx(emX, emTopY, 5, 3, 2, 1, u, palette.tone4) // group head spout
@@ -1439,13 +1457,13 @@ object LivingDioramaCanvas {
 
         if (isBrewing) {
             // Ceramic mug resting directly under spout on drip tray + live espresso pour + steam!
-            drawBox(emX, emTopY, 4, 5, 4, 3, u, fill = palette.tone0, stroke = palette.tone4)
-            drawPx(emX, emTopY, 8, 6, 1, 1, u, palette.tone4) // mug handle
-            drawPx(emX, emTopY, 5, 4, 1, 2, u, palette.tone4) // rich dark coffee stream
+            drawBox(emX, emTopY, 4, 5, 4, 3, u, fill = activePalette.tone0, stroke = activePalette.tone4)
+            drawPx(emX, emTopY, 8, 6, 1, 1, u, activePalette.tone4) // mug handle
+            drawPx(emX, emTopY, 5, 4, 1, 2, u, activePalette.tone4) // rich dark coffee stream
             for (s in 0..1) {
                 val rise = ((animTimeSec * 3.2f + s * 2.5f) % 5f).roundToInt()
                 val sway = if (sin(animTimeSec * 5f + s * 2f) > 0f) 1 else 0
-                drawPx(emX, emTopY, 5 + sway, -1 - rise, 1, 2, u, palette.tone2.copy(alpha = 0.78f))
+                drawPx(emX, emTopY, 5 + sway, -1 - rise, 1, 2, u, activePalette.tone3.copy(alpha = 0.78f))
             }
         } else {
             // Two neatly stacked mugs beside machine
@@ -1532,6 +1550,7 @@ object LivingDioramaCanvas {
         deskLeftX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         isTyping: Boolean,
         animTimeSec: Float
     ) {
@@ -1564,28 +1583,29 @@ object LivingDioramaCanvas {
         drawPx(ox, deskTopY, 12, -1, 6, 1, u, palette.tone4) // base
         drawPx(ox, deskTopY, 14, -3, 2, 2, u, palette.tone3) // neck
         drawBox(ox, deskTopY, 9, -11, 12, 8, u, fill = palette.tone4, stroke = palette.tone4) // thick bezel
-        val screenBg = if (isTyping && palette.isNight) palette.tone1 else palette.tone0
+        val screenPalette = if (isTyping) activePalette else palette
+        val screenBg = if (isTyping && screenPalette.isNight) screenPalette.tone1 else screenPalette.tone0
         drawPx(ox, deskTopY, 10, -10, 10, 6, u, screenBg)
         // Animated code/terminal lines on screen
         val scroll = if (isTyping) (animTimeSec * 4.5f).toInt() % 4 else 0
         for (line in 0..2) {
             val lw = 3 + ((line + scroll) % 4) * 2
-            val lineColor = if (isTyping && line == 2) palette.tone4 else palette.tone3
+            val lineColor = if (isTyping && line == 2) screenPalette.tone4 else screenPalette.tone3
             drawPx(ox, deskTopY, 11, -9 + line * 2, lw.coerceAtMost(8), 1, u, lineColor)
         }
         if (isTyping) {
-            // Blinking cursor & subtle monitor sheen
+            // Blinking cursor & subtle monitor sheen in full peak-contrast activePalette!
             if (sin(animTimeSec * 8f) > 0f) {
-                drawPx(ox, deskTopY, 18, -5, 1, 1, u, palette.lampGlow)
+                drawPx(ox, deskTopY, 18, -5, 1, 1, u, activePalette.lampGlow)
             }
-            if (palette.isNight) {
+            if (activePalette.isNight) {
                 drawBayerDitherRect(
                     left = ox + 10f * u,
                     top = deskTopY - 10f * u,
                     width = 10f * u,
                     height = 6f * u,
                     u = u,
-                    color = palette.lampGlow,
+                    color = activePalette.lampGlow,
                     level = 1,
                     alpha = 0.25f
                 )
@@ -1609,7 +1629,7 @@ object LivingDioramaCanvas {
         drawPx(ox, deskTopY, 22, -11, 3, 1, u, palette.tone4) // top elbow
         drawPx(ox, deskTopY, 20, -10, 4, 2, u, palette.tone4) // domed shade
         drawPx(ox, deskTopY, 21, -10, 2, 1, u, palette.tone2) // shade highlight
-        drawPx(ox, deskTopY, 21, -8, 2, 1, u, palette.lampGlow) // glowing bulb
+        drawPx(ox, deskTopY, 21, -8, 2, 1, u, activePalette.lampGlow) // glowing bulb
     }
 
     private fun DrawScope.drawOfficeWorkDeskForeground(
@@ -1819,17 +1839,18 @@ object LivingDioramaCanvas {
 
     private fun DrawScope.drawHangingPendantLamp(
         centerX: Float,
+        ceilY: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         isOn: Boolean,
         intensity: Float
     ) {
         val u = camera.u
         val ox = centerX.roundToInt().toFloat()
-        val ceilY = camera.roomTopY
         val shadeTopY = camera.yUp(51f)
 
-        // Ceiling canopy & cord hanging cleanly down from ceilingY
+        // Ceiling canopy & cord hanging cleanly down from ceilY
         val cordH = ((shadeTopY - ceilY) / u).roundToInt().coerceAtLeast(1)
         drawPx(ox, ceilY, -2, 0, 4, 1, u, palette.tone4)
         drawPx(ox, ceilY, 0, 1, 1, cordH, u, palette.tone4)
@@ -1841,7 +1862,7 @@ object LivingDioramaCanvas {
         drawPx(ox, shadeTopY, -4, 2, 9, 2, u, palette.tone4)
         drawPx(ox, shadeTopY, -3, 2, 3, 1, u, palette.tone3)
         // Glowing bulb core
-        drawPx(ox, shadeTopY, -1, 4, 3, 1, u, if (isOn) palette.lampGlow else palette.tone2)
+        drawPx(ox, shadeTopY, -1, 4, 3, 1, u, if (isOn) activePalette.lampGlow else palette.tone2)
 
         if (isOn) {
             drawLampGlowCone(
@@ -1851,7 +1872,7 @@ object LivingDioramaCanvas {
                 bottomHalfW = 16f * u,
                 bottomY = camera.yUp(26f),
                 u = u,
-                palette = palette,
+                palette = activePalette,
                 intensity = intensity
             )
         }
@@ -1878,6 +1899,7 @@ object LivingDioramaCanvas {
         val worldR = worldL + camera.worldWidthPx
         val porchWallX = camera.xAt(0.212f)
         val indoorLeftX = (porchWallX + 3f * u).roundToInt().toFloat()
+        val bgPalette = roomPalette.decorPalette()
 
         val isSleeping = buddyState.activity == BuddyActivity.SLEEPING_IN_BED
         val isSnoozed = buddyState.activity == BuddyActivity.SNOOZED_UNDER_BLANKET
@@ -1897,7 +1919,7 @@ object LivingDioramaCanvas {
                 stageRect = stageRect,
                 camera = camera,
                 weather = weather,
-                palette = roomPalette,
+                palette = bgPalette,
                 isAwake = isAwake,
                 isCooking = isCooking,
                 animTimeSec = animTimeSec
@@ -1905,12 +1927,12 @@ object LivingDioramaCanvas {
         }
 
         // 1) Outdoor Porch (0.00..0.212f) + Indoor Apartment Walls & Floorboards (0.212f..1.00f)
-        drawHomePorchBackdropAndAwning(worldL, porchWallX, stageRect, camera, roomPalette, isUnifiedMode)
-        drawInteriorBackdrop(indoorLeftX, worldR, stageRect, camera, roomPalette, isUnifiedMode)
-        drawWoodenFloorboards(indoorLeftX, worldR, stageRect, camera, roomPalette)
+        drawHomePorchBackdropAndAwning(worldL, porchWallX, stageRect, camera, bgPalette, isUnifiedMode)
+        drawInteriorBackdrop(indoorLeftX, worldR, stageRect, camera, bgPalette, isUnifiedMode)
+        drawWoodenFloorboards(indoorLeftX, worldR, stageRect, camera, bgPalette)
 
         // Exterior Clapboard Divider Wall separating Porch from Indoor Apartment (joins roomTopY / slabTopY seamlessly!)
-        drawHomePorchDividerWall(porchWallX, camera, roomPalette, isUnifiedMode)
+        drawHomePorchDividerWall(porchWallX, camera, bgPalette, isUnifiedMode)
 
         // Living Area Geometric Rug + Bedside Rug
         val sofaX = camera.xAt(0.490f)
@@ -1920,32 +1942,32 @@ object LivingDioramaCanvas {
             leftPx = sofaX - 11f * u,
             rightPx = tvConsoleX + 9f * u,
             camera = camera,
-            palette = roomPalette
+            palette = bgPalette
         )
         drawWovenAreaRug(
             leftPx = camera.xAt(0.855f),
             rightPx = camera.xAt(0.960f),
             camera = camera,
-            palette = roomPalette
+            palette = bgPalette
         )
 
         // 2) Wall Features, Doors, Windows, Backsplash & Shelving
         // Front Door (0.254f, 0u..36u, 16u wide cleanly clear of divider wall & key rack)
         val doorOpen = buddyState.activity == BuddyActivity.ENTERING_HOME_DOOR
-        drawHomeFrontDoor(camera.xAt(0.254f), indoorLeftX, camera, roomPalette, doorOpen)
+        drawHomeFrontDoor(camera.xAt(0.254f), indoorLeftX, camera, bgPalette, doorOpen)
 
         // Wall Key Hook Rack locked at DOOR_KEY_HOOK_X + 5.6u so Buddy's raised hand hits peg (22u)!
         val keyRackX = (camera.xAt(0.282f) + 5.6f * u).roundToInt().toFloat()
         val showKeysOnPeg = buddyState.keysHungOnHook &&
             (buddyState.activity != BuddyActivity.HANGING_KEYS || buddyState.activityProgress >= 0.5f)
-        drawHomeKeyHookRack(keyRackX, camera, roomPalette, showKeysOnPeg, animTimeSec)
+        drawHomeKeyHookRack(keyRackX, camera, bgPalette, roomPalette, showKeysOnPeg, animTimeSec)
 
         // Kitchenette Subway-Tile Backsplash, Utensil Rail & Upper Shelf (locked 3u left of KITCHEN_STOVE_X = 0.395f)
         val kitchenX = (camera.xAt(0.395f) - 3f * u).roundToInt().toFloat()
-        drawHomeKitchenWall(kitchenX, camera, roomPalette)
+        drawHomeKitchenWall(kitchenX, camera, bgPalette)
 
         // Framed Botanical Wall Art left of Living Window
-        drawHomeWallArt(camera.xAt(0.455f), camera, roomPalette)
+        drawHomeWallArt(camera.xAt(0.455f), camera, bgPalette)
 
         // Apartment Living Window (0.540f, 18u..38u)
         val livingWinX = camera.xAt(0.540f)
@@ -1957,14 +1979,14 @@ object LivingDioramaCanvas {
             u = u,
             weather = weather,
             animTimeSec = animTimeSec,
-            palette = roomPalette,
+            palette = bgPalette,
             drawCurtains = true,
             drawSillPlant = true
         )
 
         // Bathroom Framed Mirror (0.819f, 17u..29u) aligned to Buddy's face
         val sinkX = camera.xAt(0.819f)
-        drawHomeBathroomMirror(sinkX, camera, roomPalette)
+        drawHomeBathroomMirror(sinkX, camera, bgPalette)
 
         // Cozy Bed & Nightstand locked in u to BED_X (0.908f) so wake-up seating always hits mattress edge!
         val bedX = (camera.xAt(0.908f) + 8f * u).coerceAtMost(worldR - 12f * u).roundToInt().toFloat()
@@ -1980,35 +2002,35 @@ object LivingDioramaCanvas {
             u = u,
             weather = weather,
             animTimeSec = animTimeSec,
-            palette = roomPalette,
+            palette = bgPalette,
             drawCurtains = true,
             drawSillPlant = false
         )
 
-        // 3) Back Furniture Layer (drawn BEHIND Buddy!)
-        drawHomeKitchenCounterAndStove(kitchenX, camera, roomPalette, isCooking, animTimeSec)
-        drawHomeSofaBack(sofaX, camera, roomPalette)
-        drawHomeCoffeeTable(coffeeTableX, camera, roomPalette)
-        drawHomeRetroTvConsole(tvConsoleX, camera, roomPalette, isWatchingTv, animTimeSec)
+        // 3) Back Furniture Layer (drawn BEHIND Buddy in receded bgPalette!)
+        drawHomeKitchenCounterAndStove(kitchenX, camera, bgPalette, roomPalette, isCooking, animTimeSec)
+        drawHomeSofaBack(sofaX, camera, bgPalette)
+        drawHomeCoffeeTable(coffeeTableX, camera, bgPalette)
+        drawHomeRetroTvConsole(tvConsoleX, camera, bgPalette, roomPalette, isWatchingTv, animTimeSec)
 
         // Potted Floor Plant locked at PLANT_X + 8.5u so watering-can spout pours right onto foliage!
         val plantX = (camera.xAt(0.640f) + 8.5f * u).roundToInt().toFloat()
         val plantRustle = if (isWatering && sin(animTimeSec * 12f) > 0.25f) 1 else 0
-        drawFloorMonsteraPlant(plantX, camera, roomPalette, rustleShiftU = plantRustle)
+        drawFloorMonsteraPlant(plantX, camera, bgPalette, rustleShiftU = plantRustle)
 
         // Paneled Wooden Wardrobe (0.744f, 0u..35u)
-        drawHomeWardrobe(camera.xAt(0.744f), camera, roomPalette, isOpen = isChanging)
+        drawHomeWardrobe(camera.xAt(0.744f), camera, bgPalette, isOpen = isChanging)
 
         // Bathroom Vanity Sink (0.819f, 0u..14u)
-        drawHomeBathroomVanitySink(sinkX, camera, roomPalette)
+        drawHomeBathroomVanitySink(sinkX, camera, bgPalette)
 
         // Nightstand & Pleated Lamp (~0.876f)
-        drawHomeNightstandAndLamp(nightstandX, camera, roomPalette, lampOn = buddyState.lampOn)
+        drawHomeNightstandAndLamp(nightstandX, camera, bgPalette, roomPalette, lampOn = buddyState.lampOn)
 
         // Cozy Wooden Bed Frame, Slatted Headboard, Mattress & Pillow (~0.942f)
-        drawHomeBedFrame(bedX, camera, roomPalette, drawFoldedBlanket = isAwake)
+        drawHomeBedFrame(bedX, camera, bgPalette, drawFoldedBlanket = isAwake)
 
-        // 4) Signature Honda ADV 160 on Porch & Autonomous Buddy Character
+        // 4) Signature Honda ADV 160 on Porch & Autonomous Buddy Character (full peak-contrast palette!)
         val isParking = buddyState.activity == BuddyActivity.PARKING_ADV160
         if (isParking) {
             val rollP = (buddyState.activityProgress / 0.55f).coerceIn(0f, 1f)
@@ -2027,7 +2049,7 @@ object LivingDioramaCanvas {
                 kickstandDown = stopped,
                 headlightOn = !stopped,
                 animTimeSec = animTimeSec,
-                palette = roomPalette
+                palette = buddyPalette
             )
             // After stepping off, Buddy stands at exact PORCH_BIKE_X (0.182f) -> zero snap-back!
             if (!stillOnBike) {
@@ -2052,7 +2074,7 @@ object LivingDioramaCanvas {
                     kickstandDown = true,
                     headlightOn = false,
                     animTimeSec = animTimeSec,
-                    palette = roomPalette
+                    palette = buddyPalette
                 )
             }
 
@@ -2084,24 +2106,25 @@ object LivingDioramaCanvas {
         }
 
         // 5) Foreground Overlap Layer (Porch Post flush at 0u..2u & Sofa Front Cushion / Throw Trim)
-        drawPx(worldL, camera.yUp(37f), 0, 0, 2, 37, u, paletteToneForPost(roomPalette))
-        drawPx(worldL, camera.yUp(37f), 0, 0, 1, 37, u, roomPalette.tone4)
-        drawPx(worldL, camera.yUp(37f), 1, 0, 1, 37, u, roomPalette.tone4)
+        drawPx(worldL, camera.yUp(37f), 0, 0, 2, 37, u, paletteToneForPost(bgPalette))
+        drawPx(worldL, camera.yUp(37f), 0, 0, 1, 37, u, bgPalette.tone4)
+        drawPx(worldL, camera.yUp(37f), 1, 0, 1, 37, u, bgPalette.tone4)
 
         val seatedOnSofa = !buddyState.isMoving &&
             (buddyState.activity == BuddyActivity.READING_ON_COUCH ||
                 buddyState.activity == BuddyActivity.WATCHING_TV_GAMING)
         if (seatedOnSofa) {
-            drawHomeSofaForegroundArm(sofaX, camera, roomPalette)
+            drawHomeSofaForegroundArm(sofaX, camera, bgPalette)
         }
 
-        // 6) Emissive Bayer-Dithered Lighting & Night Sleep Moonlight Beam
+        // 6) Emissive Bayer-Dithered Lighting & Night Sleep Moonlight Beam (full peak contrast!)
         val lampIntensity = 1f + backlightBoost.coerceIn(0f, 1f) * 0.35f
         val porchLanternOn = isAwake && (!weather.isDaylight || roomPalette.isNight || buddyState.phase == DailyPhase.ARRIVING_HOME)
         drawHomePorchLantern(
             centerX = camera.xAt(0.125f),
             camera = camera,
-            palette = roomPalette,
+            palette = bgPalette,
+            activePalette = roomPalette,
             isOn = porchLanternOn,
             intensity = lampIntensity
         )
@@ -2150,7 +2173,7 @@ object LivingDioramaCanvas {
         stageRect: Rect,
         camera: DioramaCamera,
         palette: LcdPalette,
-        @Suppress("UNUSED_PARAMETER") isUnifiedMode: Boolean
+        isUnifiedMode: Boolean
     ) {
         val u = camera.u
         val floorY = camera.floorY
@@ -2175,6 +2198,27 @@ object LivingDioramaCanvas {
         while (elev < maxLapU) {
             drawRect(palette.tone2.copy(alpha = 0.42f), Offset(worldL, camera.yUp(elev)), Size(porchW, max(1f, u * 0.6f)))
             elev += 4f
+        }
+
+        // Subtle catwalk recess shadow seamlessly continuing across porch top in Unified mode
+        if (isUnifiedMode) {
+            val topShadowY = stageRect.top.roundToInt().toFloat()
+            val shadowLineH = max(1f, u)
+            drawRect(
+                color = palette.tone3.copy(alpha = if (palette.isNight) 0.30f else 0.20f),
+                topLeft = Offset(worldL, topShadowY),
+                size = Size(porchW, shadowLineH)
+            )
+            drawBayerDitherRect(
+                left = worldL,
+                top = topShadowY + shadowLineH,
+                width = porchW,
+                height = 2f * u,
+                u = u,
+                color = palette.tone3,
+                level = 1,
+                alpha = if (palette.isNight) 0.18f else 0.14f
+            )
         }
 
         // Concrete / Stone Porch Paving Slab below floorY
@@ -2250,6 +2294,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         isOn: Boolean,
         intensity: Float
     ) {
@@ -2261,7 +2306,7 @@ object LivingDioramaCanvas {
         drawPx(ox, topY, 0, 0, 1, 3, u, palette.tone4)
         // Lantern cap & wrought-iron cage (27u..33u)
         drawPx(ox, topY, -2, 3, 5, 1, u, palette.tone4)
-        drawBox(ox, topY, -2, 4, 5, 5, u, fill = if (isOn) palette.lampGlow else palette.tone1, stroke = palette.tone4)
+        drawBox(ox, topY, -2, 4, 5, 5, u, fill = if (isOn) activePalette.lampGlow else palette.tone1, stroke = palette.tone4)
         drawPx(ox, topY, 0, 4, 1, 5, u, palette.tone4) // center muntin bar
         drawPx(ox, topY, -1, 9, 3, 1, u, palette.tone4) // finial
 
@@ -2273,7 +2318,7 @@ object LivingDioramaCanvas {
                 bottomHalfW = 16f * u,
                 bottomY = camera.floorY,
                 u = u,
-                palette = palette,
+                palette = activePalette,
                 intensity = intensity * 0.9f
             )
         }
@@ -2320,6 +2365,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         keysHung: Boolean,
         animTimeSec: Float
     ) {
@@ -2339,12 +2385,12 @@ object LivingDioramaCanvas {
         drawPx(ox, topY, 5, 3, 1, 1, u, palette.tone4)
 
         if (keysHung) {
-            // Glinting Honda ADV 160 smart key fob hanging from exact center peg!
-            drawPx(ox, topY, 3, 4, 1, 1, u, palette.tone3) // key ring
-            drawPx(ox, topY, 2, 5, 3, 3, u, palette.tone4) // smart fob body
-            drawPx(ox, topY, 3, 6, 1, 1, u, palette.tone0) // button highlight
+            // Glinting Honda ADV 160 smart key fob hanging from exact center peg (full peak contrast!)
+            drawPx(ox, topY, 3, 4, 1, 1, u, activePalette.tone3) // key ring
+            drawPx(ox, topY, 2, 5, 3, 3, u, activePalette.tone4) // smart fob body
+            drawPx(ox, topY, 3, 6, 1, 1, u, activePalette.tone0) // button highlight
             if (sin(animTimeSec * 3.5f) > 0.82f) {
-                drawPx(ox, topY, 5, 5, 1, 1, u, palette.lampGlow)
+                drawPx(ox, topY, 5, 5, 1, 1, u, activePalette.lampGlow)
             }
         }
     }
@@ -2410,6 +2456,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         isCooking: Boolean,
         animTimeSec: Float
     ) {
@@ -2428,7 +2475,7 @@ object LivingDioramaCanvas {
         drawPx(ox, topY, 6, 2, 2, 1, u, palette.tone4)
         drawPx(ox, topY, 10, 2, 2, 1, u, palette.tone4)
         // Recessed oven door window (soft warm lampGlow inside when cooking!)
-        val ovenFill = if (isCooking) palette.lampGlow.copy(alpha = 0.45f) else palette.tone1
+        val ovenFill = if (isCooking) activePalette.lampGlow.copy(alpha = 0.45f) else palette.tone1
         drawBox(ox, topY, 2, 4, 10, 7, u, fill = ovenFill, stroke = palette.tone4)
         drawPx(ox, topY, 3, 5, 8, 1, u, palette.tone3) // oven handle bar
 
@@ -2451,11 +2498,11 @@ object LivingDioramaCanvas {
 
         if (isCooking) {
             val flicker = sin(animTimeSec * 14f) > 0f
-            drawPx(ox, topY, 7, 0, 4, 1, u, if (flicker) palette.lampGlow else palette.tone3)
+            drawPx(ox, topY, 7, 0, 4, 1, u, if (flicker) activePalette.lampGlow else activePalette.tone3)
             for (s in 0..2) {
                 val rise = ((animTimeSec * 3.0f + s * 2.1f) % 6f).roundToInt()
                 val sway = if (sin(animTimeSec * 4.5f + s * 2f) > 0f) 1 else 0
-                drawPx(ox, topY, 7 + s + sway, -3 - rise, 1, 2, u, palette.tone2.copy(alpha = 0.78f))
+                drawPx(ox, topY, 7 + s + sway, -3 - rise, 1, 2, u, activePalette.tone3.copy(alpha = 0.78f))
             }
         }
     }
@@ -2570,6 +2617,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         tvActive: Boolean,
         animTimeSec: Float
     ) {
@@ -2605,8 +2653,8 @@ object LivingDioramaCanvas {
 
         // CRT Screen (left 7u) + Speaker grille & rotary dials (right 3u)
         val screenColor = when {
-            tvActive && palette.isNight -> palette.lampGlow.copy(alpha = 0.55f)
-            tvActive -> palette.tone0
+            tvActive && activePalette.isNight -> activePalette.lampGlow.copy(alpha = 0.55f)
+            tvActive -> activePalette.tone0
             else -> palette.tone1
         }
         drawBox(ox, tvTopY, 2, 2, 7, 6, u, fill = screenColor, stroke = palette.tone4)
@@ -2617,11 +2665,11 @@ object LivingDioramaCanvas {
         drawPx(ox, tvTopY, 10, 8, 2, 1, u, palette.tone4)
 
         if (tvActive) {
-            // Animated retro pixel game action on screen!
+            // Animated retro pixel game action on screen (full peak-contrast activePalette!)
             val heroX = 3 + (abs(sin(animTimeSec * 3.2f)) * 4f).roundToInt()
             val heroY = if (sin(animTimeSec * 7.5f) > 0.2f) 4 else 5
-            drawPx(ox, tvTopY, heroX, heroY, 1, 1, u, palette.tone4)
-            drawPx(ox, tvTopY, 3, 6, 5, 1, u, palette.tone3)
+            drawPx(ox, tvTopY, heroX, heroY, 1, 1, u, activePalette.tone4)
+            drawPx(ox, tvTopY, 3, 6, 5, 1, u, activePalette.tone3)
         } else {
             // Subtle off-screen glass glint
             drawPx(ox, tvTopY, 3, 3, 2, 1, u, palette.tone2)
@@ -2723,6 +2771,7 @@ object LivingDioramaCanvas {
         centerX: Float,
         camera: DioramaCamera,
         palette: LcdPalette,
+        activePalette: LcdPalette,
         lampOn: Boolean
     ) {
         val u = camera.u
@@ -2745,8 +2794,8 @@ object LivingDioramaCanvas {
         // Ceramic Base (11u..14u) + Flared Pleated Lampshade (14u..19u)
         drawPx(ox, topY, 3, -1, 3, 1, u, palette.tone4)
         drawPx(ox, topY, 4, -3, 1, 2, u, palette.tone3)
-        val shadeFill = if (lampOn) palette.lampGlow else palette.tone2
-        val pleatColor = if (lampOn) palette.tone2 else palette.tone3
+        val shadeFill = if (lampOn) activePalette.lampGlow else palette.tone2
+        val pleatColor = if (lampOn) activePalette.tone2 else palette.tone3
         drawPx(ox, topY, 2, -8, 5, 1, u, palette.tone4)
         drawPx(ox, topY, 1, -7, 7, 4, u, shadeFill)
         drawBox(ox, topY, 1, -7, 7, 4, u, fill = null, stroke = palette.tone4)
@@ -2836,8 +2885,97 @@ object LivingDioramaCanvas {
     }
 
     // -------------------------------------------------------------------------
-    // SCENE 3: HONDA ADV 160 MOTORCYCLE COMMUTE ROAD (5-Tone Parallax)
+    // SCENE 3: ENDLESS PROCEDURAL HONDA ADV 160 MOTORCYCLE COMMUTE (4-Layer)
     // -------------------------------------------------------------------------
+
+    private val COMMUTE_OAK_TALL_BMP = arrayOf(
+        ".....444444.....",
+        "...4411222344...",
+        "..411222233334..",
+        ".41222333334334.",
+        "4122333343333434",
+        "4223334333433334",
+        ".43333334333344.",
+        "..44333333344...",
+        "....44433444....",
+        "......4344......",
+        "......434.......",
+        "......434.......",
+        "......434.......",
+        "......444.......",
+        ".....44344......"
+    )
+
+    private val COMMUTE_OAK_MED_BMP = arrayOf(
+        "....4444....",
+        "..44122344..",
+        ".4122233334.",
+        "412233334334",
+        "423333433334",
+        ".4333433344.",
+        "..4433344...",
+        ".....44.....",
+        ".....43.....",
+        ".....43.....",
+        ".....44.....",
+        "....4444...."
+    )
+
+    private val COMMUTE_SEDAN_BMP = arrayOf(
+        ".....44444444.......",
+        "....4114011444......",
+        "...411140111424.....",
+        ".44444444444444444..",
+        "4211111111111111124.",
+        "42222222222222222244",
+        "4334443333334443334.",
+        "...414......414.....",
+        "...444......444....."
+    )
+
+    private val COMMUTE_HATCH_BMP = arrayOf(
+        "....444444444.......",
+        "...41140111444......",
+        "..4111401111424.....",
+        ".4444444444444444...",
+        "421111111111111124..",
+        "4222222222222222244.",
+        "433444333334443334..",
+        "...414.....414......",
+        "...444.....444......"
+    )
+
+    private val COMMUTE_SHRUB_BMP = arrayOf(
+        "..444..44...",
+        ".412344124..",
+        "41223332334.",
+        "43334333434."
+    )
+
+    private fun chunkHash(index: Int, seed: Int): Int {
+        var h = index * 374761393 + seed * 668265263
+        h = (h xor (h ushr 13)) * 1274126177
+        return h xor (h ushr 16)
+    }
+
+    private fun chunkRoll(index: Int, seed: Int, bound: Int): Int {
+        if (bound <= 1) return 0
+        return (chunkHash(index, seed) and 0x7FFFFFFF) % bound
+    }
+
+    /**
+     * Deterministic mid-roadside prop selector (`0..9`) that prevents consecutive chunks
+     * from repeating the exact same roadside landmark, keeping the drive organically varied.
+     */
+    private fun resolveMidRoadsidePropType(chunkIdx: Int, seed: Int): Int {
+        val raw = chunkRoll(chunkIdx, seed, 10)
+        val prevRaw = chunkRoll(chunkIdx - 1, seed, 10)
+        return if (raw == prevRaw) {
+            (raw + 1 + chunkRoll(chunkIdx, seed + 17, 5)) % 10
+        } else {
+            raw
+        }
+    }
 
     private fun DrawScope.drawAdv160CommuteScene(
         stageRect: Rect,
@@ -2852,147 +2990,101 @@ object LivingDioramaCanvas {
         val curbTopY = camera.yUp(12f)
         val roadTopY = camera.yUp(10f)
         val facingRight = buddyState.facingRight
+        val travelSign = if (facingRight) 1.0 else -1.0
         val scrollSign = if (facingRight) -1f else 1f
+        val roadSpeedU = 62.0
+        val worldDistU = animTimeSec.toDouble() * roadSpeedU
+        val routeSeed = if (facingRight) 0 else 7919
+        val viewportWUnits = (stageRect.width / u).toDouble()
+
+        val bgPalette = palette.decorPalette()
         val showEveningLights = !weather.isDaylight ||
             palette.isNight ||
             buddyState.phase == DailyPhase.MOTORCYCLE_COMMUTE_HOME
 
-        // 1) 5-Tone Open Sky + Live Weather Backdrop (fills entire height naturally!)
+        // 0) 5-Tone Open Sky + Live Weather Backdrop (receded bgPalette)
         drawExteriorSkyBackdrop(
             stageRect = stageRect,
             skyBottomY = curbTopY,
             u = u,
             weather = weather,
-            palette = palette,
+            palette = bgPalette,
             animTimeSec = animTimeSec
         )
 
-        // 2) Far Parallax Distant Hills & City Skyline (10u..44u, slow scroll)
-        val buildingSpan = 18f * u
-        val skylineShift = ((animTimeSec * u * 7f * scrollSign) % buildingSpan + buildingSpan) % buildingSpan
-        val buildingHeights = intArrayOf(14, 24, 11, 30, 19, 12, 26, 17, 22, 15)
-        val bCount = (stageRect.width / buildingSpan).toInt() + 3
-        for (i in -1..bCount) {
-            val bx = (stageRect.left + i * buildingSpan + skylineShift).roundToInt().toFloat()
-            val idx = ((i % buildingHeights.size) + buildingHeights.size) % buildingHeights.size
-            val bh = buildingHeights[idx]
-            val bw = 15
-            drawPx(bx, curbTopY, 0, -bh, bw, bh, u, palette.tone2.copy(alpha = 0.55f))
-            drawPx(bx, curbTopY, 0, -bh, bw, 1, u, palette.tone3.copy(alpha = 0.55f))
-            if (showEveningLights) {
-                var wy = 3
-                while (wy < bh - 3) {
-                    if ((idx + wy) % 2 == 0) {
-                        drawPx(bx, curbTopY, 3, -bh + wy, 2, 1, u, palette.tone3.copy(alpha = 0.72f))
-                    }
-                    if ((idx + wy) % 3 != 0) {
-                        drawPx(bx, curbTopY, bw - 5, -bh + wy, 2, 1, u, palette.lampGlow.copy(alpha = 0.65f))
-                    }
-                    wy += 4
-                }
-            }
-        }
-        // 25% Bayer horizon mist softening skyline base
+        // 1) LAYER 1: Endless Far Horizon (0.14x parallax, chunkW = 52u)
+        drawCommuteFarHorizonLayer(
+            stageRect = stageRect,
+            curbTopY = curbTopY,
+            u = u,
+            worldDistU = worldDistU,
+            travelSign = travelSign,
+            viewportWUnits = viewportWUnits,
+            routeSeed = routeSeed,
+            bgPalette = bgPalette,
+            activePalette = palette,
+            showEveningLights = showEveningLights,
+            animTimeSec = animTimeSec
+        )
+
+        // 25% Bayer atmospheric mist softly separating Far Horizon from Mid Roadside
         drawBayerDitherRect(
             left = stageRect.left,
             top = curbTopY - 7f * u,
             width = stageRect.width,
             height = 7f * u,
             u = u,
-            color = palette.tone1,
+            color = bgPalette.tone1,
             level = 1,
             alpha = 0.50f
         )
 
-        // 3) Mid-Ground Multi-Tone Roadside Trees & Fixed-Height 42u Vintage Streetlamps (10u..52u)
-        val propSpacing = 44f * u
-        val propOffset = ((animTimeSec * u * 28f * scrollSign) % propSpacing + propSpacing) % propSpacing
-        val propCount = (stageRect.width / propSpacing).toInt() + 3
-        val treeBmp = arrayOf(
-            "....4444....",
-            "..44122344..",
-            ".4122233334.",
-            "412233334334",
-            "423333433334",
-            ".4333433344.",
-            "..4433344...",
-            ".....44.....",
-            ".....43.....",
-            ".....43.....",
-            ".....44.....",
-            ".....44....."
-        )
-        for (i in -1..propCount) {
-            val pxPos = (stageRect.left + i * propSpacing + propOffset).roundToInt().toFloat()
-            if (i % 2 == 0) {
-                // Vintage Curved Streetlamp (fixed 40u above curb = 12u..52u!)
-                val lampTopY = (curbTopY - 40f * u).roundToInt().toFloat()
-                drawPx(pxPos, curbTopY, -1, -2, 4, 2, u, palette.tone4) // cast iron pedestal
-                drawPx(pxPos, lampTopY, 0, 2, 2, 36, u, palette.tone4) // post
-                drawPx(pxPos, lampTopY, 0, 2, 1, 36, u, palette.tone3)
-                // Curved overhang arm + lantern head
-                drawPx(pxPos, lampTopY, 1, 0, 6, 1, u, palette.tone4)
-                drawPx(pxPos, lampTopY, 5, 1, 4, 1, u, palette.tone4)
-                drawPx(pxPos, lampTopY, 6, 2, 2, 1, u, if (showEveningLights) palette.lampGlow else palette.tone1)
-                if (showEveningLights) {
-                    drawLampGlowCone(
-                        apexX = pxPos + 7f * u,
-                        apexY = lampTopY + 3f * u,
-                        topHalfW = 2f * u,
-                        bottomHalfW = 14f * u,
-                        bottomY = roadTopY + 6f * u,
-                        u = u,
-                        palette = palette,
-                        intensity = if (palette.isNight) 1.05f else 0.7f
-                    )
-                }
-            } else {
-                // Multi-tone roadside pixel tree grounded on curb
-                drawToneBitmap(pxPos, curbTopY - 12f * u, treeBmp, u, palette)
-            }
-        }
-
-        // 4) Paved Sidewalk Curb (10u..12u) & Foreground Asphalt Road (-12u..10u)
-        drawRect(palette.tone2, Offset(stageRect.left, curbTopY), Size(stageRect.width, 2f * u))
-        drawRect(palette.tone4, Offset(stageRect.left, curbTopY), Size(stageRect.width, max(1f, u * 0.7f)))
-        // Scrolling sidewalk slab joints
-        val curbStep = 14f * u
-        val curbShift = ((animTimeSec * u * 36f * scrollSign) % curbStep + curbStep) % curbStep
-        val curbCount = (stageRect.width / curbStep).toInt() + 2
-        for (c in -1..curbCount) {
-            val cx = (stageRect.left + c * curbStep + curbShift).roundToInt().toFloat()
-            drawRect(palette.tone3, Offset(cx, curbTopY), Size(max(1f, u * 0.7f), 2f * u))
-        }
-
-        // Asphalt Roadbed
-        val roadH = (stageRect.bottom - roadTopY).coerceAtLeast(0f)
-        drawRect(palette.tone1, Offset(stageRect.left, roadTopY), Size(stageRect.width, roadH))
-        drawBayerDitherRect(
-            left = stageRect.left,
-            top = roadTopY + u,
-            width = stageRect.width,
-            height = roadH,
+        // 2) LAYER 2: Endless Mid Roadside Neighborhood & Nature (0.55x parallax, chunkW = 42u)
+        drawCommuteMidRoadsideLayer(
+            stageRect = stageRect,
+            curbTopY = curbTopY,
             u = u,
-            color = palette.tone2,
-            level = 1,
-            alpha = 0.35f
+            worldDistU = worldDistU,
+            travelSign = travelSign,
+            viewportWUnits = viewportWUnits,
+            routeSeed = routeSeed,
+            bgPalette = bgPalette,
+            activePalette = palette,
+            showEveningLights = showEveningLights,
+            animTimeSec = animTimeSec
         )
-        drawRect(palette.tone4, Offset(stageRect.left, roadTopY), Size(stageRect.width, max(1.5f, u)))
-        // Lower road shoulder line
-        drawRect(palette.tone3, Offset(stageRect.left, floorY + 3f * u), Size(stageRect.width, max(1f, u * 0.8f)))
 
-        // Fast-scrolling asphalt center dashes
-        val dashSpacing = 22f * u
-        val dashW = 10f * u
-        val dashShift = ((animTimeSec * u * 62f * scrollSign) % dashSpacing + dashSpacing) % dashSpacing
-        val dashY = camera.yUp(4f)
-        val dashCount = (stageRect.width / dashSpacing).toInt() + 3
-        for (d in -1..dashCount) {
-            val dx = (stageRect.left + d * dashSpacing + dashShift).roundToInt().toFloat()
-            drawRect(palette.tone3, Offset(dx, dashY), Size(dashW, max(1.5f, u)))
-        }
+        // 3) LAYER 3: Endless Near Curb Props & Streetlights (0.92x parallax, chunkW = 46u, ±9u jitter)
+        drawCommuteNearCurbLayer(
+            stageRect = stageRect,
+            curbTopY = curbTopY,
+            roadTopY = roadTopY,
+            u = u,
+            worldDistU = worldDistU,
+            travelSign = travelSign,
+            viewportWUnits = viewportWUnits,
+            routeSeed = routeSeed,
+            bgPalette = bgPalette,
+            activePalette = palette,
+            showEveningLights = showEveningLights
+        )
 
-        // 5) Signature Honda ADV 160 Adventure Scooter + Helmeted Buddy!
+        // 4) LAYER 4: Endless Asphalt Road, Sidewalk Curb, Crosswalks & Pavement Details (1.0x speed)
+        drawCommuteAsphaltAndCurbLayer(
+            stageRect = stageRect,
+            camera = camera,
+            curbTopY = curbTopY,
+            roadTopY = roadTopY,
+            floorY = floorY,
+            u = u,
+            worldDistU = worldDistU,
+            travelSign = travelSign,
+            viewportWUnits = viewportWUnits,
+            routeSeed = routeSeed,
+            bgPalette = bgPalette
+        )
+
+        // 5) HERO FOREGROUND: Honda ADV 160 Adventure Scooter + Helmeted Buddy (full peak-contrast palette!)
         val bikeCenterX = (stageRect.left + stageRect.width * buddyState.normalizedX.coerceIn(0.32f, 0.68f))
             .roundToInt()
             .toFloat()
@@ -3032,6 +3124,1082 @@ object LivingDioramaCanvas {
                     .roundToInt().toFloat()
                 val sy = (stageRect.top + p * (floorY - stageRect.top)).roundToInt().toFloat()
                 drawPx(sx, sy, 0, 0, 1, 1, u, palette.tone4.copy(alpha = 0.75f))
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Commute Layer 1: Endless Far Horizon (0.14x parallax, chunkW = 52u)
+    // -------------------------------------------------------------------------
+
+    private fun DrawScope.drawCommuteFarHorizonLayer(
+        stageRect: Rect,
+        curbTopY: Float,
+        u: Float,
+        worldDistU: Double,
+        travelSign: Double,
+        viewportWUnits: Double,
+        routeSeed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean,
+        animTimeSec: Float
+    ) {
+        val parallax = 0.14
+        val chunkW = 52.0
+        val camLeftU = travelSign * worldDistU * parallax
+        val firstChunk = floor(camLeftU / chunkW).toInt() - 1
+        val lastChunk = floor((camLeftU + viewportWUnits) / chunkW).toInt() + 1
+        val seed = 11 + routeSeed
+
+        for (chunkIdx in firstChunk..lastChunk) {
+            val ox = (stageRect.left + ((chunkIdx.toDouble() * chunkW - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+            when (chunkRoll(chunkIdx, seed, 10)) {
+                0, 1, 2 -> drawFarSkyscraperCluster(
+                    ox = ox,
+                    baseY = curbTopY,
+                    u = u,
+                    chunkIdx = chunkIdx,
+                    seed = seed,
+                    bgPalette = bgPalette,
+                    activePalette = activePalette,
+                    showEveningLights = showEveningLights,
+                    animTimeSec = animTimeSec
+                )
+
+                3, 4 -> drawFarMidriseCondos(
+                    ox = ox,
+                    baseY = curbTopY,
+                    u = u,
+                    chunkIdx = chunkIdx,
+                    seed = seed,
+                    bgPalette = bgPalette,
+                    activePalette = activePalette,
+                    showEveningLights = showEveningLights
+                )
+
+                5, 6 -> drawFarRollingMountain(
+                    ox = ox,
+                    baseY = curbTopY,
+                    u = u,
+                    chunkIdx = chunkIdx,
+                    seed = seed,
+                    bgPalette = bgPalette
+                )
+
+                7, 8 -> {
+                    if (chunkRoll(chunkIdx, seed + 5, 2) == 0) {
+                        drawFarSuspensionBridge(
+                            ox = ox,
+                            baseY = curbTopY,
+                            u = u,
+                            chunkIdx = chunkIdx,
+                            seed = seed,
+                            bgPalette = bgPalette,
+                            activePalette = activePalette,
+                            showEveningLights = showEveningLights,
+                            animTimeSec = animTimeSec
+                        )
+                    } else {
+                        drawFarRadioCellTower(
+                            ox = ox,
+                            baseY = curbTopY,
+                            u = u,
+                            chunkIdx = chunkIdx,
+                            seed = seed,
+                            bgPalette = bgPalette,
+                            activePalette = activePalette,
+                            showEveningLights = showEveningLights,
+                            animTimeSec = animTimeSec
+                        )
+                    }
+                }
+
+                else -> {
+                    // Open sky horizon breather with a gentle low treeline rim
+                    val ridgeH = 3 + chunkRoll(chunkIdx, seed + 23, 4)
+                    drawPx(ox, curbTopY, 2, -ridgeH, 46, ridgeH, u, bgPalette.tone2.copy(alpha = 0.36f))
+                    drawPx(ox, curbTopY, 8, -ridgeH - 1, 20, 1, u, bgPalette.tone2.copy(alpha = 0.28f))
+                }
+            }
+        }
+    }
+
+    private fun DrawScope.drawFarSkyscraperCluster(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean,
+        animTimeSec: Float
+    ) {
+        val count = 2 + chunkRoll(chunkIdx, seed + 3, 2)
+        val bodyFill = bgPalette.tone2.copy(alpha = 0.58f)
+        val crownFill = bgPalette.tone3.copy(alpha = 0.56f)
+        val shadowRib = bgPalette.tone3.copy(alpha = 0.34f)
+        var cursorX = 1 + chunkRoll(chunkIdx, seed + 7, 4)
+
+        for (t in 0 until count) {
+            val subSeed = seed + 31 * (t + 1)
+            val tw = 12 + chunkRoll(chunkIdx, subSeed, 7)
+            val th = 22 + chunkRoll(chunkIdx, subSeed + 3, 23) // 22u..44u
+            drawPx(ox, baseY, cursorX, -th, tw, th, u, bodyFill)
+            drawPx(ox, baseY, cursorX, -th, tw, 1, u, crownFill)
+            // Vertical glass rib shading on right third
+            drawPx(ox, baseY, cursorX + tw - 3, -th + 1, 3, th - 1, u, shadowRib)
+
+            // Stepped crown & optional spire antenna
+            val crownStyle = chunkRoll(chunkIdx, subSeed + 5, 3)
+            if (crownStyle == 0 && tw >= 14) {
+                val cw = tw - 6
+                drawPx(ox, baseY, cursorX + 3, -th - 3, cw, 3, u, bodyFill)
+                drawPx(ox, baseY, cursorX + 3, -th - 3, cw, 1, u, crownFill)
+                val spireH = 4 + chunkRoll(chunkIdx, subSeed + 9, 5)
+                val spireX = cursorX + tw / 2
+                drawPx(ox, baseY, spireX, -th - 3 - spireH, 1, spireH, u, crownFill)
+                if (showEveningLights && sin(animTimeSec * 3.1f + chunkIdx + t * 2f) > 0.15f) {
+                    drawPx(ox, baseY, spireX, -th - 4 - spireH, 1, 1, u, activePalette.lampGlow)
+                }
+            } else if (crownStyle == 1) {
+                // Slanted architectural roofline
+                drawPx(ox, baseY, cursorX + 2, -th - 2, tw - 4, 2, u, crownFill)
+            }
+
+            // Hash-varied lit office windows at dusk/night
+            if (showEveningLights) {
+                var wy = 3
+                while (wy < th - 4) {
+                    var wx = 2
+                    while (wx < tw - 3) {
+                        val winRoll = chunkRoll(chunkIdx * 17 + wy * 5 + wx, subSeed + 13, 6)
+                        if (winRoll == 0) {
+                            drawPx(ox, baseY, cursorX + wx, -th + wy, 2, 1, u, activePalette.lampGlow.copy(alpha = 0.72f))
+                        } else if (winRoll == 1) {
+                            drawPx(ox, baseY, cursorX + wx, -th + wy, 2, 1, u, bgPalette.tone3.copy(alpha = 0.65f))
+                        }
+                        wx += 4
+                    }
+                    wy += 3
+                }
+            }
+            cursorX += tw - 2 + chunkRoll(chunkIdx, subSeed + 19, 4)
+        }
+    }
+
+    private fun DrawScope.drawFarMidriseCondos(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val blockCount = 2 + chunkRoll(chunkIdx, seed + 41, 2)
+        val bodyFill = bgPalette.tone2.copy(alpha = 0.54f)
+        val trimFill = bgPalette.tone3.copy(alpha = 0.52f)
+        var cursorX = 2
+
+        for (b in 0 until blockCount) {
+            val subSeed = seed + 47 * (b + 1)
+            val bw = 13 + chunkRoll(chunkIdx, subSeed, 7)
+            val bh = 14 + chunkRoll(chunkIdx, subSeed + 3, 13) // 14u..26u
+            drawPx(ox, baseY, cursorX, -bh, bw, bh, u, bodyFill)
+            drawPx(ox, baseY, cursorX, -bh, bw, 1, u, trimFill)
+
+            // Rooftop water tank or stair penthouse
+            if (chunkRoll(chunkIdx, subSeed + 7, 2) == 0) {
+                drawPx(ox, baseY, cursorX + 3, -bh - 3, 4, 2, u, trimFill)
+                drawPx(ox, baseY, cursorX + 3, -bh - 1, 1, 1, u, trimFill)
+                drawPx(ox, baseY, cursorX + 6, -bh - 1, 1, 1, u, trimFill)
+            } else {
+                drawPx(ox, baseY, cursorX + bw - 6, -bh - 2, 4, 2, u, bodyFill)
+            }
+
+            // Horizontal floor bands + scattered warm evening windows
+            var wy = 3
+            while (wy < bh - 3) {
+                drawPx(ox, baseY, cursorX + 1, -bh + wy + 1, bw - 2, 1, u, bgPalette.tone3.copy(alpha = 0.22f))
+                if (showEveningLights) {
+                    var wx = 2
+                    while (wx < bw - 3) {
+                        val r = chunkRoll(chunkIdx * 13 + wy * 7 + wx, subSeed + 11, 5)
+                        if (r == 0) {
+                            drawPx(ox, baseY, cursorX + wx, -bh + wy, 2, 1, u, activePalette.lampGlow.copy(alpha = 0.65f))
+                        } else if (r == 1) {
+                            drawPx(ox, baseY, cursorX + wx, -bh + wy, 2, 1, u, bgPalette.tone3.copy(alpha = 0.55f))
+                        }
+                        wx += 4
+                    }
+                }
+                wy += 3
+            }
+            cursorX += bw + 1 + chunkRoll(chunkIdx, subSeed + 15, 3)
+        }
+    }
+
+    private fun DrawScope.drawFarRollingMountain(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette
+    ) {
+        val peakH = 12 + chunkRoll(chunkIdx, seed + 61, 11) // 12u..22u
+        val peakCenter = 20 + chunkRoll(chunkIdx, seed + 67, 15)
+        val halfSpan = 26 + chunkRoll(chunkIdx, seed + 71, 8)
+        val hillFill = bgPalette.tone2.copy(alpha = 0.48f)
+        val ridgeHi = bgPalette.tone3.copy(alpha = 0.52f)
+
+        // Stepped triangular/parabolic pixel mountain silhouette
+        for (row in 0 until peakH) {
+            val t = row.toFloat() / peakH.toFloat()
+            val spanHalf = ((1f - t * t * 0.85f) * halfSpan).roundToInt().coerceAtLeast(2)
+            val leftGx = peakCenter - spanHalf
+            val widthGx = spanHalf * 2
+            drawPx(ox, baseY, leftGx, -row - 1, widthGx, 1, u, hillFill)
+            // Crisp sun/moonward ridge edge highlight
+            drawPx(ox, baseY, leftGx, -row - 1, 2, 1, u, ridgeHi)
+        }
+
+        // Secondary overlapping foothill shoulder for organic depth
+        val subPeakH = (peakH * 0.58f).roundToInt().coerceAtLeast(7)
+        val subCenter = if (peakCenter > 26) peakCenter - 16 else peakCenter + 16
+        val subHalf = 16
+        for (row in 0 until subPeakH) {
+            val t = row.toFloat() / subPeakH.toFloat()
+            val wHalf = ((1f - t * 0.9f) * subHalf).roundToInt().coerceAtLeast(2)
+            drawPx(ox, baseY, subCenter - wHalf, -row - 1, wHalf * 2, 1, u, bgPalette.tone2.copy(alpha = 0.60f))
+        }
+    }
+
+    private fun DrawScope.drawFarSuspensionBridge(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean,
+        animTimeSec: Float
+    ) {
+        val steel = bgPalette.tone3.copy(alpha = 0.62f)
+        val cable = bgPalette.tone2.copy(alpha = 0.65f)
+        val towerH = 26 + chunkRoll(chunkIdx, seed + 79, 7)
+        val deckElev = 11
+        val leftTowerX = 8
+        val rightTowerX = 42
+
+        // Twin tapered bridge pylons + crossbeams
+        for (tx in intArrayOf(leftTowerX, rightTowerX)) {
+            drawPx(ox, baseY, tx, -towerH, 2, towerH, u, steel)
+            drawPx(ox, baseY, tx - 1, -deckElev, 4, deckElev, u, steel)
+            drawPx(ox, baseY, tx - 1, -towerH + 3, 4, 1, u, steel)
+            drawPx(ox, baseY, tx - 1, -towerH + 9, 4, 1, u, steel)
+            if (showEveningLights) {
+                drawPx(ox, baseY, tx, -towerH - 1, 1, 1, u, activePalette.lampGlow.copy(alpha = 0.8f))
+            }
+        }
+
+        // Horizontal bridge deck girder spanning the full chunk
+        drawPx(ox, baseY, -4, -deckElev, 60, 2, u, steel)
+        drawPx(ox, baseY, -4, -deckElev - 1, 60, 1, u, cable)
+
+        // Parabolic main suspension cables + vertical suspender ticks
+        val span = (rightTowerX - leftTowerX).toFloat()
+        for (gx in leftTowerX..rightTowerX step 2) {
+            val t = (gx - leftTowerX) / span
+            val sag = 4f * t * (1f - t) * (towerH - deckElev - 3)
+            val cy = (-towerH + 2 + sag).roundToInt()
+            drawPx(ox, baseY, gx, cy, 2, 1, u, steel)
+            if (gx % 4 == 0 && cy < -deckElev - 1) {
+                drawPx(ox, baseY, gx, cy + 1, 1, -deckElev - 1 - cy, u, cable)
+            }
+        }
+        // Backstay approach cables outside towers
+        for (s in 1..6) {
+            val drop = (s * (towerH - deckElev) / 6f).roundToInt()
+            drawPx(ox, baseY, leftTowerX - s * 2, -towerH + 2 + drop, 2, 1, u, cable)
+            drawPx(ox, baseY, rightTowerX + s * 2, -towerH + 2 + drop, 2, 1, u, cable)
+        }
+
+        // Distant gliding traffic pinprick light on bridge deck at night
+        if (showEveningLights) {
+            val carPos = (((animTimeSec * 7f + chunkIdx * 13f) % 52f) + 52f) % 52f
+            drawPx(ox, baseY, carPos.roundToInt(), -deckElev - 1, 2, 1, u, activePalette.lampGlow)
+        }
+    }
+
+    private fun DrawScope.drawFarRadioCellTower(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean,
+        animTimeSec: Float
+    ) {
+        val steel = bgPalette.tone3.copy(alpha = 0.65f)
+        val hillFill = bgPalette.tone2.copy(alpha = 0.50f)
+        val cx = 22 + chunkRoll(chunkIdx, seed + 83, 10)
+        val towerH = 30 + chunkRoll(chunkIdx, seed + 89, 10) // 30u..39u
+
+        // Low distant hillock beneath tower
+        for (r in 0 until 6) {
+            val hw = 14 - r * 2
+            drawPx(ox, baseY, cx - hw, -r - 1, hw * 2, 1, u, hillFill)
+        }
+
+        // Tapered lattice A-frame steel legs & cross-braces
+        val topY = -towerH
+        for (step in 0 until (towerH - 5) step 2) {
+            val t = step.toFloat() / (towerH - 5).toFloat()
+            val halfW = (1f + (1f - t) * 4.5f).roundToInt()
+            val gy = -6 - step
+            drawPx(ox, baseY, cx - halfW, gy, 1, 2, u, steel)
+            drawPx(ox, baseY, cx + halfW, gy, 1, 2, u, steel)
+            if (step % 6 == 0) {
+                drawPx(ox, baseY, cx - halfW, gy, halfW * 2 + 1, 1, u, steel)
+            }
+        }
+        // Spire tip & microwave dish drums
+        drawPx(ox, baseY, cx, topY - 4, 1, 6, u, steel)
+        drawPx(ox, baseY, cx - 3, topY + 4, 2, 2, u, steel)
+        drawPx(ox, baseY, cx + 2, topY + 7, 2, 2, u, steel)
+        if (showEveningLights && sin(animTimeSec * 2.8f + chunkIdx * 1.7f) > 0f) {
+            drawPx(ox, baseY, cx, topY - 5, 1, 1, u, activePalette.lampGlow)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Commute Layer 2: Endless Mid Roadside (0.55x parallax, chunkW = 42u)
+    // -------------------------------------------------------------------------
+
+    private fun DrawScope.drawCommuteMidRoadsideLayer(
+        stageRect: Rect,
+        curbTopY: Float,
+        u: Float,
+        worldDistU: Double,
+        travelSign: Double,
+        viewportWUnits: Double,
+        routeSeed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean,
+        animTimeSec: Float
+    ) {
+        val parallax = 0.55
+        val chunkW = 42.0
+        val camLeftU = travelSign * worldDistU * parallax
+        val firstChunk = floor(camLeftU / chunkW).toInt() - 1
+        val lastChunk = floor((camLeftU + viewportWUnits) / chunkW).toInt() + 1
+        val seed = 29 + routeSeed
+
+        // Pass 1: Continuous sagging catenary pixel power lines linking nearby utility poles
+        val wireColor = bgPalette.tone3.copy(alpha = 0.55f)
+        for (chunkIdx in (firstChunk - 4)..lastChunk) {
+            if (resolveMidRoadsidePropType(chunkIdx, seed) != 7) continue
+            val jitterA = chunkRoll(chunkIdx, seed + 2, 9) - 4
+            val poleWorldA = chunkIdx.toDouble() * chunkW + 20.0 + jitterA
+            // Find next utility pole within 1..4 chunks to connect smoothly
+            var nextPoleChunk: Int? = null
+            for (d in 1..4) {
+                if (resolveMidRoadsidePropType(chunkIdx + d, seed) == 7) {
+                    nextPoleChunk = chunkIdx + d
+                    break
+                }
+            }
+            if (nextPoleChunk != null) {
+                val jitterB = chunkRoll(nextPoleChunk, seed + 2, 9) - 4
+                val poleWorldB = nextPoleChunk.toDouble() * chunkW + 20.0 + jitterB
+                val ax = stageRect.left + ((poleWorldA - camLeftU) * u).toFloat()
+                val bx = stageRect.left + ((poleWorldB - camLeftU) * u).toFloat()
+                if (bx >= stageRect.left - 8f * u && ax <= stageRect.right + 8f * u) {
+                    drawSaggingPixelWire(ax, curbTopY - 29f * u, bx, curbTopY - 29f * u, sagU = 3.5f, u = u, color = wireColor)
+                    drawSaggingPixelWire(ax, curbTopY - 26f * u, bx, curbTopY - 26f * u, sagU = 4.5f, u = u, color = wireColor)
+                }
+            }
+        }
+
+        // Pass 2: Varied roadside landmarks, buildings, trees & neighborhood props
+        for (chunkIdx in firstChunk..lastChunk) {
+            val jitterU = chunkRoll(chunkIdx, seed + 2, 9) - 4
+            val ox = (stageRect.left + ((chunkIdx.toDouble() * chunkW + jitterU - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+
+            when (resolveMidRoadsidePropType(chunkIdx, seed)) {
+                0 -> drawRoadsideCafeStorefront(ox, curbTopY, u, chunkIdx, seed, bgPalette, activePalette, showEveningLights)
+                1 -> drawRoadsideTownhouse(ox, curbTopY, u, chunkIdx, seed, bgPalette, activePalette, showEveningLights)
+                2 -> drawRoadsideBusStop(ox, curbTopY, u, bgPalette, activePalette, showEveningLights)
+                3 -> drawRoadsideOakTreeCluster(ox, curbTopY, u, chunkIdx, seed, bgPalette)
+                4 -> drawRoadsidePalmTree(ox, curbTopY, u, chunkIdx, seed, bgPalette, animTimeSec)
+                5 -> drawRoadsideBillboardOrGantry(ox, curbTopY, u, chunkIdx, seed, bgPalette, activePalette, showEveningLights)
+                6 -> drawRoadsideFenceOrGardenWall(ox, curbTopY, u, chunkIdx, seed, bgPalette)
+                7 -> drawRoadsideUtilityPole(ox, curbTopY, u, bgPalette)
+                8 -> drawRoadsideParkedCar(ox, curbTopY, u, chunkIdx, seed, bgPalette)
+                else -> drawRoadsideParkStretch(ox, curbTopY, u, chunkIdx, seed, bgPalette)
+            }
+        }
+    }
+
+    private fun DrawScope.drawSaggingPixelWire(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        sagU: Float,
+        u: Float,
+        color: Color
+    ) {
+        val spanPx = (x2 - x1).coerceAtLeast(1f)
+        val steps = (spanPx / (4f * u)).toInt().coerceIn(8, 28)
+        for (s in 0 until steps) {
+            val t0 = s.toFloat() / steps
+            val t1 = (s + 1).toFloat() / steps
+            val tm = (t0 + t1) * 0.5f
+            val sx0 = (x1 + spanPx * t0).roundToInt().toFloat()
+            val sx1 = (x1 + spanPx * t1).roundToInt().toFloat()
+            val sagPx = (4f * tm * (1f - tm) * sagU * u).roundToInt().toFloat()
+            val sy = (y1 + (y2 - y1) * tm + sagPx).roundToInt().toFloat()
+            drawRect(
+                color = color,
+                topLeft = Offset(sx0, sy),
+                size = Size((sx1 - sx0).coerceAtLeast(1f), max(1f, u * 0.7f))
+            )
+        }
+    }
+
+    private fun DrawScope.drawRoadsideCafeStorefront(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val bh = 22 + chunkRoll(chunkIdx, seed + 5, 4) // 22u..25u
+        val bw = 26
+        val sx = 7 // centered inside 42u chunk
+
+        // Main building facade
+        drawBox(ox, baseY, sx, -bh, bw, bh, u, fill = bgPalette.tone1, stroke = bgPalette.tone4)
+        drawPx(ox, baseY, sx - 1, -bh, bw + 2, 2, u, bgPalette.tone3) // cornice trim
+        drawPx(ox, baseY, sx - 1, -bh, bw + 2, 1, u, bgPalette.tone4)
+
+        // Rooftop signboard ("CAFE", "MART", or "24H")
+        val signLabel = when (chunkRoll(chunkIdx, seed + 11, 3)) {
+            0 -> "CAFE"
+            1 -> "MART"
+            else -> "24H"
+        }
+        drawBox(ox, baseY, sx + 4, -bh - 6, 18, 6, u, fill = if (showEveningLights) activePalette.tone0 else bgPalette.tone2, stroke = bgPalette.tone4)
+        val textPx = (u * 0.58f).coerceIn(1.0f, 6.0f)
+        val textW = measurePixelTextWidth(signLabel, textPx)
+        drawPixelText(
+            text = signLabel,
+            left = (ox + (sx + 13) * u - textW * 0.5f).roundToInt().toFloat(),
+            top = (baseY - (bh + 3) * u - 2.5f * textPx).roundToInt().toFloat(),
+            px = textPx,
+            color = if (showEveningLights) activePalette.tone4 else bgPalette.tone4
+        )
+
+        // Striped Pixel Awning across front (12u..16u)
+        val awningTop = -15
+        drawBox(ox, baseY, sx - 1, awningTop, bw + 2, 4, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+        for (stripe in 0 until bw step 4) {
+            drawPx(ox, baseY, sx + stripe, awningTop + 1, 2, 3, u, bgPalette.tone3)
+            drawPx(ox, baseY, sx + stripe + 2, awningTop + 1, 2, 3, u, bgPalette.tone0)
+        }
+        // Scalloped awning drip edge
+        for (c in 0 until bw step 2) {
+            drawPx(ox, baseY, sx + c, awningTop + 4, 1, 1, u, bgPalette.tone4)
+        }
+
+        // Glowing wide storefront display window (left) + entry door (right)
+        val winFill = if (showEveningLights) {
+            if (activePalette.isNight) activePalette.lampGlow.copy(alpha = 0.62f) else activePalette.lampGlow
+        } else {
+            bgPalette.tone0
+        }
+        drawBox(ox, baseY, sx + 2, -10, 13, 8, u, fill = winFill, stroke = bgPalette.tone4)
+        // Interior display jars / counter silhouette inside window
+        drawPx(ox, baseY, sx + 4, -5, 9, 2, u, bgPalette.tone3.copy(alpha = 0.55f))
+        drawPx(ox, baseY, sx + 5, -7, 2, 2, u, bgPalette.tone4.copy(alpha = 0.45f))
+        drawPx(ox, baseY, sx + 9, -7, 2, 2, u, bgPalette.tone4.copy(alpha = 0.45f))
+
+        // Side entry door
+        drawBox(ox, baseY, sx + 17, -11, 7, 11, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+        drawBox(ox, baseY, sx + 18, -10, 5, 5, u, fill = winFill, stroke = bgPalette.tone3)
+        drawPx(ox, baseY, sx + 22, -4, 1, 2, u, bgPalette.tone4)
+    }
+
+    private fun DrawScope.drawRoadsideTownhouse(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val stories = 2 + chunkRoll(chunkIdx, seed + 13, 2) // 2 or 3 stories
+        val bh = if (stories == 3) 34 else 27
+        val bw = 24
+        val sx = 8
+
+        drawBox(ox, baseY, sx, -bh, bw, bh, u, fill = bgPalette.tone1, stroke = bgPalette.tone4)
+        // Stepped roof parapet / eaves
+        drawPx(ox, baseY, sx - 1, -bh - 1, bw + 2, 2, u, bgPalette.tone3)
+        drawPx(ox, baseY, sx - 1, -bh - 1, bw + 2, 1, u, bgPalette.tone4)
+
+        // Ground floor doorway + planter + small window
+        drawBox(ox, baseY, sx + 2, -10, 6, 10, u, fill = bgPalette.tone3, stroke = bgPalette.tone4)
+        drawPx(ox, baseY, sx + 6, -5, 1, 1, u, bgPalette.tone0)
+        drawBox(ox, baseY, sx + 11, -9, 10, 6, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+
+        // Upper story windows + 2nd-floor balcony railing
+        val floorOffsets = if (stories == 3) intArrayOf(-20, -30) else intArrayOf(-21)
+        for ((idx, fy) in floorOffsets.withIndex()) {
+            for (w in 0..1) {
+                val wx = sx + 3 + w * 11
+                val lit = showEveningLights && chunkRoll(chunkIdx * 7 + idx * 3 + w, seed + 19, 3) != 0
+                val wFill = when {
+                    lit && activePalette.isNight -> activePalette.lampGlow.copy(alpha = 0.60f)
+                    lit -> activePalette.lampGlow
+                    else -> bgPalette.tone2
+                }
+                drawBox(ox, baseY, wx, fy, 7, 7, u, fill = wFill, stroke = bgPalette.tone4)
+                drawPx(ox, baseY, wx + 3, fy + 1, 1, 5, u, bgPalette.tone4)
+                drawPx(ox, baseY, wx + 1, fy + 3, 5, 1, u, bgPalette.tone4)
+            }
+        }
+
+        // 2nd-floor wrought-iron balcony railing across middle band
+        val balY = -14
+        drawPx(ox, baseY, sx + 1, balY, bw - 2, 1, u, bgPalette.tone4)
+        drawPx(ox, baseY, sx + 1, balY + 3, bw - 2, 1, u, bgPalette.tone4)
+        for (r in 2 until bw - 2 step 3) {
+            drawPx(ox, baseY, sx + r, balY + 1, 1, 2, u, bgPalette.tone3)
+        }
+        // Wall-mounted AC unit tucked beside balcony
+        drawBox(ox, baseY, sx + bw - 6, -12, 4, 3, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+    }
+
+    private fun DrawScope.drawRoadsideBusStop(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val sx = 8
+        // Sloped cantilever roof canopy (14u..16u)
+        drawPx(ox, baseY, sx, -16, 20, 2, u, bgPalette.tone4)
+        drawPx(ox, baseY, sx + 1, -15, 18, 1, u, bgPalette.tone2)
+        // Twin steel pillars & back glass transit panel
+        drawPx(ox, baseY, sx + 2, -14, 2, 14, u, bgPalette.tone4)
+        drawPx(ox, baseY, sx + 16, -14, 2, 14, u, bgPalette.tone4)
+        drawBox(ox, baseY, sx + 4, -13, 12, 10, u, fill = bgPalette.tone0.copy(alpha = 0.55f), stroke = bgPalette.tone3)
+        // Illuminated route map box inside shelter
+        val mapFill = if (showEveningLights) activePalette.lampGlow.copy(alpha = 0.52f) else bgPalette.tone1
+        drawBox(ox, baseY, sx + 6, -11, 6, 5, u, fill = mapFill, stroke = bgPalette.tone4)
+        drawPx(ox, baseY, sx + 7, -9, 4, 1, u, bgPalette.tone3)
+        // Slatted wooden waiting bench
+        drawPx(ox, baseY, sx + 5, -5, 10, 2, u, bgPalette.tone3)
+        drawPx(ox, baseY, sx + 5, -5, 10, 1, u, bgPalette.tone4)
+        drawPx(ox, baseY, sx + 6, -3, 1, 3, u, bgPalette.tone4)
+        drawPx(ox, baseY, sx + 13, -3, 1, 3, u, bgPalette.tone4)
+        // Tall lollipop bus stop sign beside shelter
+        drawPx(ox, baseY, sx + 22, -17, 1, 17, u, bgPalette.tone4)
+        drawBox(ox, baseY, sx + 20, -20, 5, 4, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+        drawPx(ox, baseY, sx + 21, -19, 3, 1, u, bgPalette.tone4)
+    }
+
+    private fun DrawScope.drawRoadsideOakTreeCluster(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette
+    ) {
+        val flipMain = chunkRoll(chunkIdx, seed + 23, 2) == 0
+        val mainHeightBoost = chunkRoll(chunkIdx, seed + 25, 4) // 0..3u extra trunk lift -> 15u..22u total!
+        // Ground shadow strip
+        drawPx(ox, baseY, 5, -1, 28, 1, u, bgPalette.tone3.copy(alpha = 0.35f))
+        // Secondary overlapping mid oak tree
+        val secX = if (flipMain) 20 else 5
+        drawToneBitmap(ox + secX * u, baseY - 12f * u, COMMUTE_OAK_MED_BMP, u, bgPalette, flipX = !flipMain)
+        // Main tall lush oak/acacia tree
+        val mainX = if (flipMain) 7 else 16
+        if (mainHeightBoost > 0) {
+            drawPx(ox, baseY, mainX + 6, -mainHeightBoost - 2, 3, mainHeightBoost + 2, u, bgPalette.tone4)
+            drawPx(ox, baseY, mainX + 7, -mainHeightBoost - 2, 1, mainHeightBoost + 2, u, bgPalette.tone3)
+        }
+        drawToneBitmap(
+            ox = ox + mainX * u,
+            oy = baseY - (15 + mainHeightBoost) * u,
+            rows = COMMUTE_OAK_TALL_BMP,
+            u = u,
+            palette = bgPalette,
+            flipX = flipMain
+        )
+    }
+
+    private fun DrawScope.drawRoadsidePalmTree(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        animTimeSec: Float
+    ) {
+        val leanDir = if (chunkRoll(chunkIdx, seed + 31, 2) == 0) 1 else -1
+        val trunkH = 22 + chunkRoll(chunkIdx, seed + 33, 7) // 22u..28u
+        val baseGx = 18
+        val swayU = (sin(animTimeSec * 2.2f + chunkIdx * 1.3f) * 1.15f).roundToInt()
+
+        // Curved ringed palm trunk rising smoothly from curb
+        var topGx = baseGx
+        for (h in 0 until trunkH) {
+            val t = h.toFloat() / trunkH.toFloat()
+            val curve = (t * t * 4.5f * leanDir).roundToInt()
+            val gx = baseGx + curve
+            topGx = gx
+            val w = if (h < 5) 3 else 2
+            val col = if (h % 3 == 0) bgPalette.tone3 else bgPalette.tone4
+            drawPx(ox, baseY, gx, -h - 1, w, 1, u, col)
+            if (w >= 2 && h % 3 != 0) {
+                drawPx(ox, baseY, gx, -h - 1, 1, 1, u, bgPalette.tone2)
+            }
+        }
+
+        // Coconut cluster tucked under frond crown
+        val crownY = -trunkH
+        drawPx(ox, baseY, topGx - 1, crownY + 1, 2, 2, u, bgPalette.tone4)
+        drawPx(ox, baseY, topGx + 1, crownY + 1, 2, 2, u, bgPalette.tone3)
+
+        // 6 arching feathered palm fronds with gentle breeze sway
+        val frondSpec = arrayOf(
+            intArrayOf(-8 + swayU, -2, -1), // upper-left
+            intArrayOf(-10 + swayU, 2, 1),  // lower-left droop
+            intArrayOf(-5 + swayU, -5, -1), // crown-left
+            intArrayOf(5 + swayU, -5, 1),   // crown-right
+            intArrayOf(9 + swayU, -2, 1),   // upper-right
+            intArrayOf(11 + swayU, 2, 1)    // lower-right droop
+        )
+        for (spec in frondSpec) {
+            val endDx = spec[0]
+            val endDy = spec[1]
+            val steps = 5
+            for (s in 1..steps) {
+                val frac = s.toFloat() / steps
+                val fx = topGx + (endDx * frac).roundToInt()
+                val arch = (-2.2f * frac * (1f - frac) * 4f).roundToInt()
+                val fy = crownY + (endDy * frac).roundToInt() + arch
+                val col = if (s <= 2) bgPalette.tone4 else bgPalette.tone3
+                drawPx(ox, baseY, fx, fy, 2, 1, u, col)
+                // Feathered leaflet tips hanging below rib
+                if (s >= 2) {
+                    drawPx(ox, baseY, fx, fy + 1, 1, 1, u, bgPalette.tone2)
+                }
+            }
+        }
+
+        // Optional low tropical bush at trunk base
+        drawToneBitmap(ox + (baseGx - 6) * u, baseY - 4f * u, COMMUTE_SHRUB_BMP, u, bgPalette)
+    }
+
+    private fun DrawScope.drawRoadsideBillboardOrGantry(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val isGantry = chunkRoll(chunkIdx, seed + 41, 2) == 0
+        if (isGantry) {
+            // Overhead Truss Highway Gantry Sign (28u wide, 28u tall)
+            val sx = 6
+            drawPx(ox, baseY, sx, -28, 2, 28, u, bgPalette.tone4)
+            drawPx(ox, baseY, sx + 26, -28, 2, 28, u, bgPalette.tone4)
+            // Cross-truss horizontal beam
+            drawPx(ox, baseY, sx, -26, 28, 1, u, bgPalette.tone4)
+            drawPx(ox, baseY, sx, -23, 28, 1, u, bgPalette.tone4)
+            for (t in 2 until 26 step 4) {
+                drawPx(ox, baseY, sx + t, -25, 1, 2, u, bgPalette.tone3)
+            }
+            // Framed highway directional sign panel
+            drawBox(ox, baseY, sx + 5, -31, 18, 9, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+            drawPx(ox, baseY, sx + 7, -29, 10, 1, u, bgPalette.tone0)
+            drawPx(ox, baseY, sx + 7, -27, 7, 1, u, bgPalette.tone1)
+            // Crisp downward lane arrow
+            drawPx(ox, baseY, sx + 19, -29, 1, 4, u, bgPalette.tone0)
+            drawPx(ox, baseY, sx + 18, -26, 3, 1, u, bgPalette.tone0)
+        } else {
+            // Twin-Post Roadside Billboard (28u wide, 26u tall) with top floodlights
+            val sx = 6
+            drawPx(ox, baseY, sx + 4, -14, 2, 14, u, bgPalette.tone4)
+            drawPx(ox, baseY, sx + 22, -14, 2, 14, u, bgPalette.tone4)
+            val panelFill = if (showEveningLights && activePalette.isNight) bgPalette.tone1 else bgPalette.tone0
+            drawBox(ox, baseY, sx, -26, 28, 13, u, fill = panelFill, stroke = bgPalette.tone4)
+            drawBox(ox, baseY, sx + 1, -25, 26, 11, u, fill = null, stroke = bgPalette.tone2)
+            // Bold monochrome graphic bars & emblem on billboard face
+            drawPx(ox, baseY, sx + 3, -22, 6, 6, u, bgPalette.tone3)
+            drawPx(ox, baseY, sx + 4, -21, 4, 4, u, bgPalette.tone1)
+            drawPx(ox, baseY, sx + 11, -22, 13, 2, u, bgPalette.tone4)
+            drawPx(ox, baseY, sx + 11, -19, 10, 1, u, bgPalette.tone3)
+            drawPx(ox, baseY, sx + 11, -17, 7, 1, u, bgPalette.tone2)
+            // Twin top floodlights
+            drawPx(ox, baseY, sx + 7, -28, 3, 2, u, bgPalette.tone4)
+            drawPx(ox, baseY, sx + 18, -28, 3, 2, u, bgPalette.tone4)
+            if (showEveningLights) {
+                drawPx(ox, baseY, sx + 8, -26, 1, 1, u, activePalette.lampGlow)
+                drawPx(ox, baseY, sx + 19, -26, 1, 1, u, activePalette.lampGlow)
+            }
+        }
+    }
+
+    private fun DrawScope.drawRoadsideFenceOrGardenWall(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette
+    ) {
+        val sx = 4
+        val width = 32
+        // Lush bushes peeking cleanly OVER the wall/fence (drawn behind!)
+        drawToneBitmap(ox + (sx + 3) * u, baseY - 12f * u, COMMUTE_SHRUB_BMP, u, bgPalette)
+        drawToneBitmap(ox + (sx + 16) * u, baseY - 11f * u, COMMUTE_SHRUB_BMP, u, bgPalette, flipX = true)
+
+        if (chunkRoll(chunkIdx, seed + 47, 2) == 0) {
+            // Wooden Picket Fence (8u tall)
+            drawPx(ox, baseY, sx, -6, width, 1, u, bgPalette.tone3)
+            drawPx(ox, baseY, sx, -3, width, 1, u, bgPalette.tone3)
+            var px = sx
+            while (px < sx + width) {
+                drawPx(ox, baseY, px, -8, 2, 8, u, bgPalette.tone1)
+                drawPx(ox, baseY, px, -8, 1, 8, u, bgPalette.tone4)
+                drawPx(ox, baseY, px + 1, -9, 1, 1, u, bgPalette.tone4) // pointed picket tip
+                px += 3
+            }
+        } else {
+            // Concrete Garden Wall with capped pillars
+            drawBox(ox, baseY, sx, -8, width, 8, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+            drawPx(ox, baseY, sx + 1, -7, width - 2, 1, u, bgPalette.tone1)
+            // Capped corner pillars
+            drawBox(ox, baseY, sx - 1, -10, 4, 10, u, fill = bgPalette.tone3, stroke = bgPalette.tone4)
+            drawBox(ox, baseY, sx + width - 3, -10, 4, 10, u, fill = bgPalette.tone3, stroke = bgPalette.tone4)
+        }
+    }
+
+    private fun DrawScope.drawRoadsideUtilityPole(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        bgPalette: LcdPalette
+    ) {
+        val px = 19
+        // Concrete/timber pole (32u tall)
+        drawPx(ox, baseY, px, -32, 2, 32, u, bgPalette.tone4)
+        drawPx(ox, baseY, px, -32, 1, 32, u, bgPalette.tone3)
+        // Upper & lower horizontal crossbars + ceramic insulators
+        drawPx(ox, baseY, px - 5, -29, 12, 1, u, bgPalette.tone4)
+        drawPx(ox, baseY, px - 4, -30, 1, 1, u, bgPalette.tone2)
+        drawPx(ox, baseY, px + 5, -30, 1, 1, u, bgPalette.tone2)
+        drawPx(ox, baseY, px - 4, -26, 10, 1, u, bgPalette.tone4)
+        // Cylindrical transformer drum mounted below crossbar
+        drawBox(ox, baseY, px + 2, -24, 4, 5, u, fill = bgPalette.tone3, stroke = bgPalette.tone4)
+        drawPx(ox, baseY, px + 3, -23, 1, 3, u, bgPalette.tone2)
+    }
+
+    private fun DrawScope.drawRoadsideParkedCar(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette
+    ) {
+        val isHatch = chunkRoll(chunkIdx, seed + 53, 2) == 0
+        val flip = chunkRoll(chunkIdx, seed + 57, 2) == 0
+        // Optional low shrub behind car
+        drawToneBitmap(ox + 22f * u, baseY - 4f * u, COMMUTE_SHRUB_BMP, u, bgPalette)
+        // Ground contact shadow
+        drawPx(ox, baseY, 10, -1, 18, 1, u, bgPalette.tone3.copy(alpha = 0.45f))
+        val bmp = if (isHatch) COMMUTE_HATCH_BMP else COMMUTE_SEDAN_BMP
+        drawToneBitmap(ox + 9f * u, baseY - 9f * u, bmp, u, bgPalette, flipX = flip)
+    }
+
+    private fun DrawScope.drawRoadsideParkStretch(
+        ox: Float,
+        baseY: Float,
+        u: Float,
+        chunkIdx: Int,
+        seed: Int,
+        bgPalette: LcdPalette
+    ) {
+        // Low grassy verge mound
+        drawPx(ox, baseY, 3, -2, 34, 2, u, bgPalette.tone2.copy(alpha = 0.65f))
+        drawPx(ox, baseY, 6, -3, 24, 1, u, bgPalette.tone2.copy(alpha = 0.45f))
+        // Two multi-tone low shrubs
+        drawToneBitmap(ox + 5f * u, baseY - 5f * u, COMMUTE_SHRUB_BMP, u, bgPalette)
+        drawToneBitmap(ox + 25f * u, baseY - 5f * u, COMMUTE_SHRUB_BMP, u, bgPalette, flipX = true)
+        // Optional wooden park bench in center
+        if (chunkRoll(chunkIdx, seed + 61, 2) == 0) {
+            drawPx(ox, baseY, 16, -6, 9, 1, u, bgPalette.tone4)
+            drawPx(ox, baseY, 16, -4, 9, 1, u, bgPalette.tone3)
+            drawPx(ox, baseY, 17, -5, 1, 5, u, bgPalette.tone4)
+            drawPx(ox, baseY, 23, -5, 1, 5, u, bgPalette.tone4)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Commute Layer 3: Endless Near Curb & Streetlights (0.92x, chunkW = 46u)
+    // -------------------------------------------------------------------------
+
+    private fun DrawScope.drawCommuteNearCurbLayer(
+        stageRect: Rect,
+        curbTopY: Float,
+        roadTopY: Float,
+        u: Float,
+        worldDistU: Double,
+        travelSign: Double,
+        viewportWUnits: Double,
+        routeSeed: Int,
+        bgPalette: LcdPalette,
+        activePalette: LcdPalette,
+        showEveningLights: Boolean
+    ) {
+        val parallax = 0.92
+        val chunkW = 46.0
+        val camLeftU = travelSign * worldDistU * parallax
+        val firstChunk = floor(camLeftU / chunkW).toInt() - 1
+        val lastChunk = floor((camLeftU + viewportWUnits) / chunkW).toInt() + 1
+        val seed = 53 + routeSeed
+
+        for (chunkIdx in firstChunk..lastChunk) {
+            val jitterU = chunkRoll(chunkIdx, seed + 6, 19) - 9 // ±9u hash jitter!
+            val pxPos = (stageRect.left + ((chunkIdx.toDouble() * chunkW + 22.0 + jitterU - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+
+            val roll = chunkRoll(chunkIdx, seed, 100)
+            // Keep rhythmic streetlight cadence while organically mixing signs, planters & hydrants
+            val isLampSlot = (roll < 56) || ((chunkIdx and 1) == 0 && roll < 76)
+            when {
+                isLampSlot && chunkRoll(chunkIdx, seed + 13, 2) == 0 -> {
+                    // Modern Curved Cobra-Head Highway Lamp (42u tall)
+                    val lampTopY = (curbTopY - 42f * u).roundToInt().toFloat()
+                    drawPx(pxPos, curbTopY, -1, -2, 4, 2, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 0, 2, 2, 38, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 0, 2, 1, 38, u, bgPalette.tone3)
+                    // Sweeping gooseneck arm + cobra head luminaire
+                    drawPx(pxPos, lampTopY, 1, 1, 3, 1, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 3, 0, 6, 1, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 7, 1, 5, 1, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 8, 2, 3, 1, u, if (showEveningLights) activePalette.lampGlow else bgPalette.tone1)
+                    if (showEveningLights) {
+                        drawLampGlowCone(
+                            apexX = pxPos + 9.5f * u,
+                            apexY = lampTopY + 3f * u,
+                            topHalfW = 2.5f * u,
+                            bottomHalfW = 15f * u,
+                            bottomY = roadTopY + 7f * u,
+                            u = u,
+                            palette = activePalette,
+                            intensity = if (activePalette.isNight) 1.05f else 0.72f
+                        )
+                    }
+                }
+
+                isLampSlot -> {
+                    // Vintage Cast-Iron Streetlamp (38u tall)
+                    val lampTopY = (curbTopY - 38f * u).roundToInt().toFloat()
+                    drawPx(pxPos, curbTopY, -2, -3, 5, 3, u, bgPalette.tone4)
+                    drawPx(pxPos, curbTopY, -1, -4, 3, 1, u, bgPalette.tone3)
+                    drawPx(pxPos, lampTopY, 0, 3, 2, 31, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 0, 3, 1, 31, u, bgPalette.tone3)
+                    // Scrolled bracket + hexagonal lantern head
+                    drawPx(pxPos, lampTopY, 1, 2, 5, 1, u, bgPalette.tone4)
+                    drawPx(pxPos, lampTopY, 2, 3, 2, 1, u, bgPalette.tone3)
+                    drawPx(pxPos, lampTopY, 4, 0, 5, 1, u, bgPalette.tone4)
+                    drawBox(
+                        pxPos, lampTopY, 5, 1, 3, 3, u,
+                        fill = if (showEveningLights) activePalette.lampGlow else bgPalette.tone1,
+                        stroke = bgPalette.tone4
+                    )
+                    if (showEveningLights) {
+                        drawLampGlowCone(
+                            apexX = pxPos + 6.5f * u,
+                            apexY = lampTopY + 4f * u,
+                            topHalfW = 2f * u,
+                            bottomHalfW = 13.5f * u,
+                            bottomY = roadTopY + 6f * u,
+                            u = u,
+                            palette = activePalette,
+                            intensity = if (activePalette.isNight) 1.0f else 0.68f
+                        )
+                    }
+                }
+
+                roll < 78 -> {
+                    // Kilometer / Traffic Sign (15u tall)
+                    drawPx(pxPos, curbTopY, 0, -14, 1, 14, u, bgPalette.tone4)
+                    if (chunkRoll(chunkIdx, seed + 19, 2) == 0) {
+                        // Diamond warning sign
+                        drawPx(pxPos, curbTopY, 0, -18, 1, 1, u, bgPalette.tone4)
+                        drawPx(pxPos, curbTopY, -1, -17, 3, 1, u, bgPalette.tone4)
+                        drawPx(pxPos, curbTopY, -2, -16, 5, 1, u, bgPalette.tone4)
+                        drawPx(pxPos, curbTopY, -1, -16, 3, 1, u, bgPalette.tone0)
+                        drawPx(pxPos, curbTopY, -1, -15, 3, 1, u, bgPalette.tone4)
+                        drawPx(pxPos, curbTopY, 0, -14, 1, 1, u, bgPalette.tone4)
+                    } else {
+                        // Rectangular kilometer marker sign
+                        drawBox(pxPos, curbTopY, -3, -17, 7, 5, u, fill = bgPalette.tone1, stroke = bgPalette.tone4)
+                        drawPx(pxPos, curbTopY, -2, -15, 5, 1, u, bgPalette.tone4)
+                    }
+                }
+
+                roll < 89 -> {
+                    // Curb-side Concrete Planter & Trimmed Shrub
+                    drawBox(pxPos, curbTopY, -5, -4, 10, 4, u, fill = bgPalette.tone2, stroke = bgPalette.tone4)
+                    drawPx(pxPos, curbTopY, -4, -3, 8, 1, u, bgPalette.tone1)
+                    drawToneBitmap(pxPos - 5f * u, curbTopY - 8f * u, COMMUTE_SHRUB_BMP, u, bgPalette)
+                }
+
+                roll < 96 -> {
+                    // Fire Hydrant + Street Bollards
+                    drawBox(pxPos, curbTopY, -2, -6, 4, 6, u, fill = bgPalette.tone3, stroke = bgPalette.tone4)
+                    drawPx(pxPos, curbTopY, -3, -4, 6, 1, u, bgPalette.tone4) // side nozzles
+                    drawPx(pxPos, curbTopY, -1, -7, 2, 1, u, bgPalette.tone4) // dome cap
+                    // Pair of reflective street bollards nearby
+                    drawPx(pxPos, curbTopY, 6, -5, 2, 5, u, bgPalette.tone4)
+                    drawPx(pxPos, curbTopY, 6, -4, 2, 1, u, bgPalette.tone0)
+                    drawPx(pxPos, curbTopY, -8, -5, 2, 5, u, bgPalette.tone4)
+                    drawPx(pxPos, curbTopY, -8, -4, 2, 1, u, bgPalette.tone0)
+                }
+
+                else -> Unit // Occasional open curb breather
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Commute Layer 4: Endless Asphalt Road & Curb (1.0x speed)
+    // -------------------------------------------------------------------------
+
+    private fun DrawScope.drawCommuteAsphaltAndCurbLayer(
+        stageRect: Rect,
+        camera: DioramaCamera,
+        curbTopY: Float,
+        roadTopY: Float,
+        floorY: Float,
+        u: Float,
+        worldDistU: Double,
+        travelSign: Double,
+        viewportWUnits: Double,
+        routeSeed: Int,
+        bgPalette: LcdPalette
+    ) {
+        val camLeftU = travelSign * worldDistU
+        val seed = 71 + routeSeed
+
+        // Paved Sidewalk Curb (10u..12u)
+        drawRect(bgPalette.tone2, Offset(stageRect.left, curbTopY), Size(stageRect.width, 2f * u))
+        drawRect(bgPalette.tone4, Offset(stageRect.left, curbTopY), Size(stageRect.width, max(1f, u * 0.7f)))
+
+        val curbChunkW = 14.0
+        val firstCurb = floor(camLeftU / curbChunkW).toInt() - 1
+        val lastCurb = floor((camLeftU + viewportWUnits) / curbChunkW).toInt() + 1
+        for (c in firstCurb..lastCurb) {
+            val cx = (stageRect.left + ((c.toDouble() * curbChunkW - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+            drawRect(bgPalette.tone3, Offset(cx, curbTopY), Size(max(1f, u * 0.7f), 2f * u))
+            // Occasional curb storm-drain grate
+            if (chunkRoll(c, seed + 2, 7) == 0) {
+                drawPx(cx, roadTopY, 3, -1, 5, 1, u, bgPalette.tone4)
+            }
+        }
+
+        // Asphalt Roadbed
+        val roadH = (stageRect.bottom - roadTopY).coerceAtLeast(0f)
+        drawRect(bgPalette.tone1, Offset(stageRect.left, roadTopY), Size(stageRect.width, roadH))
+        drawBayerDitherRect(
+            left = stageRect.left,
+            top = roadTopY + u,
+            width = stageRect.width,
+            height = roadH,
+            u = u,
+            color = bgPalette.tone2,
+            level = 1,
+            alpha = 0.35f
+        )
+        drawRect(bgPalette.tone4, Offset(stageRect.left, roadTopY), Size(stageRect.width, max(1.5f, u)))
+        drawRect(bgPalette.tone3, Offset(stageRect.left, floorY + 3f * u), Size(stageRect.width, max(1f, u * 0.8f)))
+
+        // Endless Center Dashed Lane Markings + Hash-Seeded Pedestrian Crosswalks (chunkW = 24u)
+        val dashChunkW = 24.0
+        val dashW = 11f * u
+        val dashY = camera.yUp(4f)
+        val firstDash = floor(camLeftU / dashChunkW).toInt() - 1
+        val lastDash = floor((camLeftU + viewportWUnits) / dashChunkW).toInt() + 1
+        for (d in firstDash..lastDash) {
+            val dx = (stageRect.left + ((d.toDouble() * dashChunkW - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+            if (chunkRoll(d, seed + 12, 19) == 0) {
+                // Zebra pedestrian crosswalk strips cleanly replacing center dash
+                for (stripe in 0..4) {
+                    val sy = (roadTopY + (1.5f + stripe * 2.2f) * u).roundToInt().toFloat()
+                    if (sy < floorY + 2f * u) {
+                        drawRect(bgPalette.tone3.copy(alpha = 0.72f), Offset(dx + 2f * u, sy), Size(9f * u, max(1.2f, u)))
+                    }
+                }
+            } else {
+                drawRect(bgPalette.tone3, Offset(dx, dashY), Size(dashW, max(1.5f, u)))
+            }
+        }
+
+        // Hash-Seeded Occasional Cast-Iron Manhole Covers & Pavement Flecks/Cracks (chunkW = 30u)
+        val detailChunkW = 30.0
+        val firstDetail = floor(camLeftU / detailChunkW).toInt() - 1
+        val lastDetail = floor((camLeftU + viewportWUnits) / detailChunkW).toInt() + 1
+        for (k in firstDetail..lastDetail) {
+            val kx = (stageRect.left + ((k.toDouble() * detailChunkW - camLeftU) * u).toFloat())
+                .roundToInt().toFloat()
+            if (chunkRoll(k, seed + 18, 7) == 0) {
+                val mx = 8 + chunkRoll(k, seed + 21, 12)
+                val my = if (chunkRoll(k, seed + 23, 2) == 0) 2 else 7
+                drawPx(kx, roadTopY, mx + 1, my, 4, 2, u, bgPalette.tone3)
+                drawPx(kx, roadTopY, mx, my, 1, 2, u, bgPalette.tone4)
+                drawPx(kx, roadTopY, mx + 5, my, 1, 2, u, bgPalette.tone4)
+                drawPx(kx, roadTopY, mx + 2, my, 2, 1, u, bgPalette.tone2)
+            }
+            // Subtle tactile pavement flecks & tar cracks streaming beneath tires
+            for (f in 0..2) {
+                val fx = 2 + chunkRoll(k * 7 + f, seed + 29, 26)
+                val fy = 1 + chunkRoll(k * 11 + f, seed + 31, 10)
+                val fw = 1 + chunkRoll(k * 13 + f, seed + 37, 3)
+                val fCol = if (f == 0) bgPalette.tone3.copy(alpha = 0.42f) else bgPalette.tone2.copy(alpha = 0.55f)
+                drawPx(kx, roadTopY, fx, fy, fw, 1, u, fCol)
             }
         }
     }

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import com.clockmate.app.clock.ClockDigitRenderState
 import com.clockmate.app.clock.MechanicAction
@@ -1255,67 +1256,277 @@ object SevenSegmentCanvas {
     // -------------------------------------------------------------------------
 
     /**
-     * Renders both the optional multi-digit `helperMechanic` and `primaryMechanic`
-     * with their floor toolbags/parts carts (`bagBarCount`), step-ladders, and every
-     * single-source in-flight beveled 7-segment bar (`DISASSEMBLING`, `TRANSFERRING_BAR`,
-     * `CARRYING_OLD_BAR`, `STASHING_IN_BAG`, `FETCHING_FROM_BAG`, `CARRYING_NEW_BAR`,
-     * and `ASSEMBLING`) plus wrench sparks and alarm shockwaves.
+     * Renders the sleek industrial Clock Service Catwalk & Rail directly beneath the wall-mounted
+     * digital clock board (Unified LCD — full screen width gantry with bolted under-brackets,
+     * diagonal pixel-grated deck beam, delicate safety rail, and subtle separation shadow onto
+     * Buddy's room wall below) OR a matching compact industrial service rail along the bottom
+     * inner floor of the Left Clock Panel (Adaptive Split View).
+     */
+    fun DrawScope.drawClockServiceCatwalk(
+        clipBounds: Rect,
+        boardRect: Rect,
+        catwalkFloorY: Float,
+        u: Float,
+        palette: LcdPalette
+    ) {
+        if (u <= 0f || clipBounds.width <= 4f) return
+
+        val deckLeft = clipBounds.left.roundToInt().toFloat()
+        val deckRight = clipBounds.right.roundToInt().toFloat()
+        val deckW = (deckRight - deckLeft).coerceAtLeast(1f)
+        val deckTopY = catwalkFloorY.roundToInt().toFloat()
+        val isUnifiedGantry = boardRect.bottom < deckTopY - u * 1.5f
+
+        val beamH = (if (isUnifiedGantry) 2.5f * u else 2.0f * u).roundToInt().toFloat().coerceAtLeast(4f)
+        val beamBottomY = deckTopY + beamH
+        val flangeH = (u * 0.65f).roundToInt().toFloat().coerceIn(1.5f, 3.5f)
+        val topLipHi = if (palette.isNight) palette.tone3.copy(alpha = 0.65f) else palette.tone0.copy(alpha = 0.85f)
+        val rivetHi = if (palette.isNight) palette.lampGlow.copy(alpha = 0.72f) else palette.tone0.copy(alpha = 0.85f)
+
+        // 1. Delicate thin industrial safety handrail line behind the mechanic's ankles/knees
+        val railH = if (isUnifiedGantry) u * 5.2f else u * 4.0f
+        val railY = (deckTopY - railH).roundToInt().toFloat()
+        val railStroke = (u * 0.42f).coerceIn(1.0f, 2.0f)
+        val railColor = palette.tone3.copy(alpha = if (isUnifiedGantry) 0.52f else 0.38f)
+        val stanchionColor = palette.tone3.copy(alpha = if (isUnifiedGantry) 0.42f else 0.30f)
+
+        drawLine(
+            color = railColor,
+            start = Offset(deckLeft, railY),
+            end = Offset(deckRight, railY),
+            strokeWidth = railStroke
+        )
+        // Subtle mid safety wire on Unified gantry
+        if (isUnifiedGantry) {
+            val midWireY = (deckTopY - railH * 0.5f).roundToInt().toFloat()
+            drawLine(
+                color = railColor.copy(alpha = railColor.alpha * 0.65f),
+                start = Offset(deckLeft, midWireY),
+                end = Offset(deckRight, midWireY),
+                strokeWidth = (railStroke * 0.75f).coerceAtLeast(1f)
+            )
+        }
+        val postSpacing = (if (isUnifiedGantry) 22f else 24f) * u
+        var postX = deckLeft + postSpacing * 0.5f
+        while (postX < deckRight - u * 2f) {
+            val sx = postX.roundToInt().toFloat()
+            drawLine(
+                color = stanchionColor,
+                start = Offset(sx, railY),
+                end = Offset(sx, deckTopY),
+                strokeWidth = railStroke
+            )
+            postX += postSpacing
+        }
+
+        // 2. Unified Gantry: tiny steel under-brackets bolted directly beneath the clock board housing
+        if (isUnifiedGantry) {
+            val bracketTop = boardRect.bottom.roundToInt().toFloat()
+            val bracketSpan = (deckTopY - bracketTop).coerceAtLeast(2f)
+            val strutW = (u * 1.8f).roundToInt().toFloat().coerceAtLeast(3f)
+            val flangeW = (u * 3.8f).roundToInt().toFloat().coerceAtLeast(6f)
+            val flangeT = (u * 1.0f).roundToInt().toFloat().coerceAtLeast(2f)
+            val anchorFracs = floatArrayOf(0.10f, 0.36f, 0.64f, 0.90f)
+            for (frac in anchorFracs) {
+                val bx = (boardRect.left + boardRect.width * frac).roundToInt().toFloat()
+                // Top mounting plate bolted flush against clock housing bottom
+                drawRect(
+                    color = palette.tone4,
+                    topLeft = Offset(bx - flangeW * 0.5f, bracketTop),
+                    size = Size(flangeW, flangeT)
+                )
+                drawRect(
+                    color = rivetHi,
+                    topLeft = Offset(bx - flangeW * 0.5f + u * 0.5f, bracketTop + u * 0.2f),
+                    size = Size((u * 0.7f).coerceAtLeast(1f), (u * 0.7f).coerceAtLeast(1f))
+                )
+                // Vertical steel hanger strut descending to catwalk deck
+                drawRect(
+                    color = palette.tone4,
+                    topLeft = Offset(bx - strutW * 0.5f, bracketTop + flangeT),
+                    size = Size(strutW, (bracketSpan - flangeT).coerceAtLeast(1f))
+                )
+                drawRect(
+                    color = palette.tone2,
+                    topLeft = Offset(bx - strutW * 0.25f, bracketTop + flangeT),
+                    size = Size((strutW * 0.45f).coerceAtLeast(1f), (bracketSpan - flangeT).coerceAtLeast(1f))
+                )
+                // Small triangular gusset collar joining strut to catwalk deck
+                drawRect(
+                    color = palette.tone4,
+                    topLeft = Offset(bx - flangeW * 0.42f, deckTopY - flangeT),
+                    size = Size(flangeW * 0.84f, flangeT)
+                )
+            }
+        }
+
+        // 3. Architectural separation cast shadow directly under the catwalk beam onto Buddy's room wall
+        if (isUnifiedGantry) {
+            val nearShadowH = (u * 1.2f).roundToInt().toFloat().coerceAtLeast(2f)
+            val farShadowH = (u * 1.6f).roundToInt().toFloat().coerceAtLeast(2f)
+            val nearCol = if (palette.isNight) palette.tone0.copy(alpha = 0.65f) else palette.tone4.copy(alpha = 0.22f)
+            val farCol = if (palette.isNight) palette.tone0.copy(alpha = 0.30f) else palette.tone3.copy(alpha = 0.10f)
+            drawRect(
+                color = nearCol,
+                topLeft = Offset(deckLeft, beamBottomY),
+                size = Size(deckW, nearShadowH)
+            )
+            drawRect(
+                color = farCol,
+                topLeft = Offset(deckLeft, beamBottomY + nearShadowH),
+                size = Size(deckW, farShadowH)
+            )
+        }
+
+        // 4. Main horizontal industrial steel catwalk beam with diagonal pixel-grated deck texture
+        drawRect(
+            color = palette.tone2,
+            topLeft = Offset(deckLeft, deckTopY),
+            size = Size(deckW, beamH)
+        )
+
+        // Subtle diagonal pixel-grated lattice ticks along steel web core
+        val webTopY = deckTopY + flangeH
+        val webH = (beamH - flangeH * 2f).coerceAtLeast(1f)
+        val cellU = u.coerceAtLeast(1.5f)
+        val stepPx = (4f * cellU).roundToInt().toFloat().coerceAtLeast(6f)
+        val tickW = (cellU * 0.9f).roundToInt().toFloat().coerceAtLeast(1.5f)
+        val tickH = (webH * 0.55f).coerceAtLeast(1f)
+        var gx = deckLeft
+        while (gx < deckRight) {
+            val x0 = gx.roundToInt().toFloat()
+            val x1 = (gx + tickW).roundToInt().toFloat()
+            drawRect(
+                color = palette.tone3,
+                topLeft = Offset(x0, webTopY),
+                size = Size(tickW, tickH)
+            )
+            drawRect(
+                color = palette.tone3,
+                topLeft = Offset(x1, webTopY + (webH - tickH)),
+                size = Size(tickW, tickH)
+            )
+            gx += stepPx
+        }
+
+        // Top walking deck flange + specular edge highlight
+        drawRect(
+            color = palette.tone4,
+            topLeft = Offset(deckLeft, deckTopY),
+            size = Size(deckW, flangeH)
+        )
+        drawRect(
+            color = topLipHi,
+            topLeft = Offset(deckLeft, deckTopY),
+            size = Size(deckW, (flangeH * 0.42f).coerceIn(1f, 1.5f))
+        )
+
+        // Bottom I-beam flange + subtle rivets every 16u
+        drawRect(
+            color = palette.tone4,
+            topLeft = Offset(deckLeft, beamBottomY - flangeH),
+            size = Size(deckW, flangeH)
+        )
+        val rivetStep = (16f * cellU).roundToInt().toFloat().coerceAtLeast(18f)
+        val rivetSize = (cellU * 0.65f).coerceIn(1f, 2f)
+        var rx = deckLeft + rivetStep * 0.5f
+        while (rx < deckRight - rivetSize) {
+            drawRect(
+                color = rivetHi.copy(alpha = rivetHi.alpha * 0.72f),
+                topLeft = Offset(rx.roundToInt().toFloat(), beamBottomY - flangeH * 0.75f),
+                size = Size(rivetSize, rivetSize)
+            )
+            rx += rivetStep
+        }
+    }
+
+    /**
+     * Renders the optional Clock Service Catwalk & Rail together with the optional multi-digit
+     * `helperMechanic` and `primaryMechanic`, their floor toolbags/parts carts (`bagBarCount`),
+     * hooked library ladders, and every single-source in-flight beveled 7-segment bar
+     * (`DISASSEMBLING`, `TRANSFERRING_BAR`, `CARRYING_OLD_BAR`, `STASHING_IN_BAG`,
+     * `FETCHING_FROM_BAG`, `CARRYING_NEW_BAR`, and `ASSEMBLING`) plus wrench sparks and alarm
+     * shockwaves — strictly clipped to [clipBounds] for true off-screen entry and exit.
      */
     fun DrawScope.drawClockMechanicsOverlay(
         geometry: ClockPanelGeometry,
         floorY: Float,
         px: Float,
         palette: LcdPalette,
-        digitState: ClockDigitRenderState
+        digitState: ClockDigitRenderState,
+        clipBounds: Rect = geometry.boardRect,
+        drawCatwalkDeck: Boolean = true,
+        hookedToRail: Boolean = true
     ) {
-        val handledDetaching = mutableSetOf<Int>()
-        val handledAttaching = mutableSetOf<Int>()
+        clipRect(
+            left = clipBounds.left,
+            top = clipBounds.top,
+            right = clipBounds.right,
+            bottom = clipBounds.bottom
+        ) {
+            if (drawCatwalkDeck) {
+                drawClockServiceCatwalk(
+                    clipBounds = clipBounds,
+                    boardRect = geometry.boardRect,
+                    catwalkFloorY = floorY,
+                    u = px,
+                    palette = palette
+                )
+            }
 
-        digitState.helperMechanic?.let { helper ->
-            if (helper.action != MechanicAction.HIDDEN) {
+            val handledDetaching = mutableSetOf<Int>()
+            val handledAttaching = mutableSetOf<Int>()
+
+            digitState.helperMechanic?.let { helper ->
+                if (helper.action != MechanicAction.HIDDEN) {
+                    drawSingleMechanicCrew(
+                        actor = helper,
+                        geometry = geometry,
+                        floorY = floorY,
+                        u = px,
+                        palette = palette,
+                        digitState = digitState,
+                        clipBounds = clipBounds,
+                        hookedToRail = hookedToRail,
+                        handledDetaching = handledDetaching,
+                        handledAttaching = handledAttaching
+                    )
+                }
+            }
+
+            val primary = digitState.primaryMechanic
+            if (primary.action != MechanicAction.HIDDEN) {
                 drawSingleMechanicCrew(
-                    actor = helper,
+                    actor = primary,
                     geometry = geometry,
                     floorY = floorY,
                     u = px,
                     palette = palette,
                     digitState = digitState,
+                    clipBounds = clipBounds,
+                    hookedToRail = hookedToRail,
                     handledDetaching = handledDetaching,
                     handledAttaching = handledAttaching
                 )
             }
-        }
 
-        val primary = digitState.primaryMechanic
-        if (primary.action != MechanicAction.HIDDEN) {
-            drawSingleMechanicCrew(
-                actor = primary,
-                geometry = geometry,
-                floorY = floorY,
-                u = px,
-                palette = palette,
-                digitState = digitState,
-                handledDetaching = handledDetaching,
-                handledAttaching = handledAttaching
-            )
-        }
-
-        // Defensive single-source safety net: if any detaching/attaching entry was not
-        // claimed by an active actor, render it at its slot so a bar can never vanish.
-        val thickness = geometry.digitThickness
-        val slant = geometry.slantFactor
-        for ((digitIdx, pair) in digitState.detachingSegments) {
-            if (digitIdx !in handledDetaching && digitIdx in geometry.digitRects.indices) {
-                val rect = geometry.digitRects[digitIdx]
-                val pose = computeSegmentSlotPose(rect, pair.first, thickness, slant)
-                drawBeveledSegmentBar(pose.center, pose.length, thickness, pose.angleDeg, palette)
+            // Defensive single-source safety net: if any detaching/attaching entry was not
+            // claimed by an active actor, render it at its slot so a bar can never vanish.
+            val thickness = geometry.digitThickness
+            val slant = geometry.slantFactor
+            for ((digitIdx, pair) in digitState.detachingSegments) {
+                if (digitIdx !in handledDetaching && digitIdx in geometry.digitRects.indices) {
+                    val rect = geometry.digitRects[digitIdx]
+                    val pose = computeSegmentSlotPose(rect, pair.first, thickness, slant)
+                    drawBeveledSegmentBar(pose.center, pose.length, thickness, pose.angleDeg, palette)
+                }
             }
-        }
-        for ((digitIdx, pair) in digitState.attachingSegments) {
-            if (digitIdx !in handledAttaching && digitIdx in geometry.digitRects.indices) {
-                val rect = geometry.digitRects[digitIdx]
-                val pose = computeSegmentSlotPose(rect, pair.first, thickness, slant)
-                drawBeveledSegmentBar(pose.center, pose.length, thickness, pose.angleDeg, palette)
+            for ((digitIdx, pair) in digitState.attachingSegments) {
+                if (digitIdx !in handledAttaching && digitIdx in geometry.digitRects.indices) {
+                    val rect = geometry.digitRects[digitIdx]
+                    val pose = computeSegmentSlotPose(rect, pair.first, thickness, slant)
+                    drawBeveledSegmentBar(pose.center, pose.length, thickness, pose.angleDeg, palette)
+                }
             }
         }
     }
@@ -1327,6 +1538,8 @@ object SevenSegmentCanvas {
         u: Float,
         palette: LcdPalette,
         digitState: ClockDigitRenderState,
+        clipBounds: Rect,
+        hookedToRail: Boolean,
         handledDetaching: MutableSet<Int>,
         handledAttaching: MutableSet<Int>
     ) {
@@ -1338,13 +1551,14 @@ object SevenSegmentCanvas {
         val isAlarmBanging = actor.action == MechanicAction.ALARM_BANGING
         val isSnoozeLean = actor.action == MechanicAction.ALARM_SNOOZE_LEAN
 
-        // Compute ladder top anchor on the clock board
+        // Compute ladder top anchor on the clock board (always at least 14u above catwalkFloorY)
         val targetDigitRect = geometry.digitRects.getOrElse(actor.targetDigitIndex) { geometry.digitRects.last() }
-        val ladderTopY = if (isAlarmBanging) {
+        val rawLadderTopY = if (isAlarmBanging) {
             geometry.alarmRect.bottom - geometry.alarmRect.height * 0.25f
         } else {
             targetDigitRect.bottom - targetDigitRect.height * 0.16f
         }
+        val ladderTopY = min(rawLadderTopY, floorY - u * 14f)
 
         val ladderX = if (isAlarmBanging) {
             (geometry.alarmRect.left - u * 4f).coerceAtLeast(geometry.boardRect.left + u * 8f)
@@ -1353,7 +1567,11 @@ object SevenSegmentCanvas {
         }
 
         val toolboxX = if (isAlarmBanging) {
-            (ladderX - u * 14f).coerceAtLeast(geometry.boardRect.left + u * 8f)
+            if (ladderX - u * 14f >= geometry.boardRect.left + u * 8f) {
+                ladderX - u * 14f
+            } else {
+                (ladderX + u * 14f).coerceAtMost(geometry.boardRect.right - u * 8f)
+            }
         } else {
             mapNormX(actor.toolboxX)
         }
@@ -1370,7 +1588,7 @@ object SevenSegmentCanvas {
             )
         }
 
-        // 2) Pixel-snapped step-ladder reaching from floorY up to the clock digit (folded when snoozed)
+        // 2) Pixel-snapped hooked service ladder reaching from catwalk floorY up to the clock digit
         if (actor.ladderVisible) {
             drawMechanicLadder(
                 centerX = ladderX,
@@ -1378,14 +1596,22 @@ object SevenSegmentCanvas {
                 topY = ladderTopY,
                 u = u,
                 palette = palette,
-                folded = isSnoozeLean
+                folded = isSnoozeLean,
+                hookedToRail = hookedToRail
             )
         }
 
-        // 3) Mechanic actor grounded on floorY or climbing the ladder rungs
+        // 3) Mechanic actor grounded on catwalk floorY, traversing off-screen boundaries, or climbing
+        val offscreenLeftX = clipBounds.left - u * 20f
+        val offscreenRightX = clipBounds.right + u * 20f
         val actorX = when {
             isAlarmBanging -> ladderX
             isSnoozeLean -> ladderX + u * 4.5f
+            actor.edgeTravelMode != 0 -> {
+                val insideX = mapNormX(actor.normalizedX)
+                val edgeX = if (actor.edgeTravelMode < 0) offscreenLeftX else offscreenRightX
+                lerp(edgeX, insideX, actor.edgeTravelFrac.coerceIn(0f, 1f))
+            }
             actor.climbProgress > 0.01f -> ladderX
             else -> mapNormX(actor.normalizedX)
         }

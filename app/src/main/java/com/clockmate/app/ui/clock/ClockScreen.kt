@@ -64,12 +64,12 @@ import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
 import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.WeatherState
+import com.clockmate.app.ui.canvas.SevenSegmentCanvas.computeSplitOuterBezelStroke
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawClockMechanicsOverlay
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawMatchingSplitPanelFrame
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawSplitClockPanel
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawUnifiedWallClockPanel
 import com.clockmate.app.ui.canvas.computeDioramaPixelSize
-import com.clockmate.app.ui.canvas.computeFloorY
 import com.clockmate.app.ui.canvas.drawLivingDiorama
 import com.clockmate.app.ui.components.LcdTwoOptionSlider
 import com.clockmate.app.ui.theme.LcdPalette
@@ -261,9 +261,9 @@ fun ClockScreen(
                         aspectRatio > 1.65f -> w * 0.062f
                         else -> w * 0.048f
                     }
-                    val clockTopMargin = h * 0.032f
-                    // Upper ~54% = physical wall-mounted digital clock board
-                    val clockBottomY = h * 0.562f
+                    // Elevated wall-mounted digital clock board (h * 0.028 .. h * 0.520)
+                    val clockTopMargin = h * 0.028f
+                    val clockBottomY = h * 0.520f
                     val boardRect = Rect(
                         left = clockSideMargin,
                         top = clockTopMargin,
@@ -271,10 +271,14 @@ fun ClockScreen(
                         bottom = clockBottomY
                     )
 
-                    // Lower ~43.8% = completely non-overlapping spacious room floor stage
+                    // Dedicated Wall-Mounted Clock Service Catwalk directly beneath clock housing,
+                    // cleanly above stageRect.top = h * 0.568f so Buddy's room below is 100% untouched!
+                    val catwalkFloorY = (h * 0.562f).roundToInt().toFloat()
+
+                    // Lower ~43.2% = completely non-overlapping spacious room floor stage
                     val stageRect = Rect(
                         left = 0f,
-                        top = clockBottomY + h * 0.006f,
+                        top = h * 0.568f,
                         right = w,
                         bottom = h
                     )
@@ -299,7 +303,7 @@ fun ClockScreen(
                         )
                     }
 
-                    // 2) Draw physical wall-mounted 7-segment LCD clock board above room
+                    // 2) Draw physical wall-mounted 7-segment LCD clock board above catwalk
                     val geometry = drawUnifiedWallClockPanel(
                         boardRect = boardRect,
                         palette = activePalette,
@@ -314,16 +318,25 @@ fun ClockScreen(
                         isAlarmSnoozed = isAlarmSnoozed
                     )
 
-                    // 3) Draw Clock Mechanic (& helper crew on multi-digit rollover) with ladders
-                    //    standing solidly on the room floor and reaching UP to the wall clock digits!
-                    val roomFloorY = computeFloorY(stageRect, showStatusPill = false)
-                    val mechPx = computeDioramaPixelSize(stageRect, isUnifiedMode = true)
+                    // 3) Draw full-width Clock Service Catwalk & Clock Mechanic crew reaching UP
+                    //    into the wall clock digits with hooked library ladders and true off-screen entry/exit!
+                    val catwalkPx = (computeDioramaPixelSize(stageRect, isUnifiedMode = true) * 0.88f)
+                        .coerceIn(1.5f, 14.0f)
+                    val catwalkClipBounds = Rect(
+                        left = 0f,
+                        top = 0f,
+                        right = w,
+                        bottom = (catwalkFloorY + catwalkPx * 6.5f).coerceAtMost(h)
+                    )
                     drawClockMechanicsOverlay(
                         geometry = geometry,
-                        floorY = roomFloorY,
-                        px = mechPx,
+                        floorY = catwalkFloorY,
+                        px = catwalkPx,
                         palette = activePalette,
-                        digitState = digitState
+                        digitState = digitState,
+                        clipBounds = catwalkClipBounds,
+                        drawCatwalkDeck = true,
+                        hookedToRail = true
                     )
                 }
 
@@ -365,16 +378,29 @@ fun ClockScreen(
                         isAlarmSnoozed = isAlarmSnoozed
                     )
 
-                    // Clock Mechanic works right from the bottom frame of the Left Clock Panel,
-                    // scaled cleanly to match the finer 16×26 sprite density!
+                    // Clock Mechanic works along a compact industrial service rail flush inside the
+                    // bottom floor of the Left Clock Panel, strictly clipped to clockPanelRect!
                     val splitMechPx = (min(clockPanelRect.width, clockPanelRect.height) / 110f)
                         .coerceIn(1.5f, 10.0f)
+                    val bezelInset = computeSplitOuterBezelStroke(clockPanelRect) * 0.5f
+                    val splitClipBounds = Rect(
+                        left = clockPanelRect.left + bezelInset,
+                        top = clockPanelRect.top + bezelInset,
+                        right = clockPanelRect.right - bezelInset,
+                        bottom = clockPanelRect.bottom - bezelInset
+                    )
+                    val splitCatwalkFloorY = (splitClipBounds.bottom - splitMechPx * 2.4f)
+                        .roundToInt()
+                        .toFloat()
                     drawClockMechanicsOverlay(
                         geometry = geometry,
-                        floorY = clockPanelRect.bottom - splitMechPx * 2.5f,
+                        floorY = splitCatwalkFloorY,
                         px = splitMechPx,
                         palette = activePalette,
-                        digitState = digitState
+                        digitState = digitState,
+                        clipBounds = splitClipBounds,
+                        drawCatwalkDeck = true,
+                        hookedToRail = true
                     )
 
                     // 2) Draw Right Framed Diorama Pane (cozy camera-follow + cutaway architecture)
