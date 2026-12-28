@@ -170,4 +170,86 @@ class OpenMeteoClientTest {
         assertEquals(WeatherCondition.PARTLY_CLOUDY, client.mapWmoCode(10))
         assertEquals(WeatherCondition.PARTLY_CLOUDY, client.mapWmoCode(120))
     }
+
+    @Test
+    fun parseWeatherJson_parsesDailySunriseAndSunset() {
+        val json = """
+            {
+              "current": {
+                "temperature_2m": 28.5,
+                "weather_code": 1,
+                "is_day": 1
+              },
+              "daily": {
+                "sunrise": ["2026-12-28T06:18"],
+                "sunset": ["2026-12-28T17:36"]
+              }
+            }
+        """.trimIndent()
+
+        val state = client.parseWeatherJson(json, "Manila", 14.5995, 120.9842, 1_700_000_000_000L)
+        assertNotNull(state)
+        assertEquals(6 * 60 + 18, state!!.sunriseMinuteOfDay)
+        assertEquals(17 * 60 + 36, state.sunsetMinuteOfDay)
+
+        // Verify isDaylightAt transitions right at sunrise (inclusive) and sunset (exclusive).
+        assertFalse(state.isDaylightAt(6 * 60 + 17))
+        assertTrue(state.isDaylightAt(6 * 60 + 18))
+        assertTrue(state.isDaylightAt(12 * 60))
+        assertTrue(state.isDaylightAt(17 * 60 + 35))
+        assertFalse(state.isDaylightAt(17 * 60 + 36))
+    }
+
+    @Test
+    fun parseWeatherJson_fallsBackToDefaultSunriseSunsetWhenMissingOrMalformed() {
+        val missingDailyJson = """
+            {
+              "current": {
+                "temperature_2m": 24.0,
+                "weather_code": 0,
+                "is_day": 1
+              }
+            }
+        """.trimIndent()
+        val missingState = client.parseWeatherJson(missingDailyJson, "Manila", 14.6, 120.98, 100L)
+        assertNotNull(missingState)
+        assertEquals(360, missingState!!.sunriseMinuteOfDay)
+        assertEquals(1080, missingState.sunsetMinuteOfDay)
+
+        val malformedDailyJson = """
+            {
+              "current": {
+                "temperature_2m": 24.0,
+                "weather_code": 0,
+                "is_day": 0
+              },
+              "daily": {
+                "sunrise": ["not-a-timestamp"],
+                "sunset": [null]
+              }
+            }
+        """.trimIndent()
+        val malformedState = client.parseWeatherJson(malformedDailyJson, "Manila", 14.6, 120.98, 100L)
+        assertNotNull(malformedState)
+        assertEquals(360, malformedState!!.sunriseMinuteOfDay)
+        assertEquals(1080, malformedState.sunsetMinuteOfDay)
+
+        val partialDailyJson = """
+            {
+              "current": {
+                "temperature_2m": 24.0,
+                "weather_code": 0,
+                "is_day": 1
+              },
+              "daily": {
+                "sunrise": ["2026-12-28T05:45:00"],
+                "sunset": ["2026-12-28T25:99"]
+              }
+            }
+        """.trimIndent()
+        val partialState = client.parseWeatherJson(partialDailyJson, "Manila", 14.6, 120.98, 100L)
+        assertNotNull(partialState)
+        assertEquals(5 * 60 + 45, partialState!!.sunriseMinuteOfDay)
+        assertEquals(1080, partialState.sunsetMinuteOfDay)
+    }
 }

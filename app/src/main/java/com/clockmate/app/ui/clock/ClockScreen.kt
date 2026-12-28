@@ -33,13 +33,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AlarmOff
-import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Snooze
-import androidx.compose.material.icons.outlined.ViewAgenda
-import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -55,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,14 +62,16 @@ import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.ClockLayout
 import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
+import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.WeatherState
-import com.clockmate.app.ui.canvas.DioramaSceneKind
-import com.clockmate.app.ui.canvas.LivingDioramaCanvas
-import com.clockmate.app.ui.canvas.LivingDioramaCanvas.drawLivingDiorama
-import com.clockmate.app.ui.canvas.SevenSegmentCanvas
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawClockMechanicsOverlay
+import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawMatchingSplitPanelFrame
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawSplitClockPanel
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawUnifiedWallClockPanel
+import com.clockmate.app.ui.canvas.computeDioramaPixelSize
+import com.clockmate.app.ui.canvas.computeFloorY
+import com.clockmate.app.ui.canvas.drawLivingDiorama
+import com.clockmate.app.ui.components.LcdTwoOptionSlider
 import com.clockmate.app.ui.theme.LcdPalette
 import com.clockmate.app.ui.theme.lerpLcdPalette
 import com.clockmate.app.ui.theme.resolveLcdPalette
@@ -85,6 +82,22 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private fun resolveSceneGroup(phase: DailyPhase): Int = when (phase) {
+    DailyPhase.WORKING,
+    DailyPhase.SCHEDULED_BREAK -> 0
+
+    DailyPhase.COMMUTING_TO_WORK,
+    DailyPhase.MOTORCYCLE_COMMUTE_HOME -> 1
+
+    DailyPhase.SLEEPING,
+    DailyPhase.WAKING_UP,
+    DailyPhase.MORNING_PREP,
+    DailyPhase.ARRIVING_HOME,
+    DailyPhase.HOME_EVENING,
+    DailyPhase.PRE_BED_ROUTINE,
+    DailyPhase.WEEKEND_HOME -> 2
+}
 
 /**
  * Primary fullscreen monochrome LCD Clock + Living Diorama screen.
@@ -186,19 +199,19 @@ fun ClockScreen(
         lerpLcdPalette(fromPalette, targetPalette, paletteBlend.value)
     }
 
-    // 5) Smooth room crossfade (Office <-> Honda ADV 160 Commute Road <-> Home)
-    val currentSceneKind = LivingDioramaCanvas.resolveSceneKind(buddyState.phase)
-    var previousSceneKind by remember { mutableStateOf(currentSceneKind) }
+    // 5) Smooth room transition veil (Office <-> Honda ADV 160 Commute Road <-> Home)
+    val currentSceneGroup = resolveSceneGroup(buddyState.phase)
+    var previousSceneGroup by remember { mutableIntStateOf(currentSceneGroup) }
     val sceneFade = remember { Animatable(1f) }
 
-    LaunchedEffect(currentSceneKind) {
-        if (currentSceneKind != previousSceneKind) {
+    LaunchedEffect(currentSceneGroup) {
+        if (currentSceneGroup != previousSceneGroup) {
             sceneFade.snapTo(0f)
             sceneFade.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
             )
-            previousSceneKind = currentSceneKind
+            previousSceneGroup = currentSceneGroup
         }
     }
 
@@ -258,7 +271,7 @@ fun ClockScreen(
                         bottom = clockBottomY
                     )
 
-                    // Lower ~43.8% = completely non-overlapping spacious room floor stage!
+                    // Lower ~43.8% = completely non-overlapping spacious room floor stage
                     val stageRect = Rect(
                         left = 0f,
                         top = clockBottomY + h * 0.006f,
@@ -266,33 +279,25 @@ fun ClockScreen(
                         bottom = h
                     )
 
-                    // 1) Draw living diorama room (with smooth crossfade between rooms)
-                    if (sceneFade.value < 0.995f && previousSceneKind != currentSceneKind) {
-                        drawLivingDiorama(
-                            stageRect = stageRect,
-                            palette = activePalette,
-                            weather = weather,
-                            buddyState = buddyState,
-                            animTimeSec = buddyState.animTimeSec,
-                            sceneKindOverride = previousSceneKind,
-                            sceneAlpha = 1f - sceneFade.value,
-                            clockBoardRect = boardRect,
-                            isUnifiedMode = true,
-                            showStatusPill = false
-                        )
-                    }
+                    // 1) Draw living diorama room (Unified full-panorama mode)
                     drawLivingDiorama(
                         stageRect = stageRect,
-                        palette = activePalette,
-                        weather = weather,
                         buddyState = buddyState,
-                        animTimeSec = buddyState.animTimeSec,
-                        sceneKindOverride = currentSceneKind,
-                        sceneAlpha = sceneFade.value,
-                        clockBoardRect = boardRect,
+                        weather = weather,
+                        palette = activePalette,
                         isUnifiedMode = true,
-                        showStatusPill = false
+                        showStatusPill = false,
+                        backlightBoost = backlightBoost,
+                        animTimeSec = buddyState.animTimeSec,
+                        clockBoardRect = boardRect
                     )
+                    if (sceneFade.value < 0.995f) {
+                        drawRect(
+                            color = activePalette.wallTint.copy(alpha = (1f - sceneFade.value) * 0.72f),
+                            topLeft = stageRect.topLeft,
+                            size = stageRect.size
+                        )
+                    }
 
                     // 2) Draw physical wall-mounted 7-segment LCD clock board above room
                     val geometry = drawUnifiedWallClockPanel(
@@ -311,8 +316,8 @@ fun ClockScreen(
 
                     // 3) Draw Clock Mechanic (& helper crew on multi-digit rollover) with ladders
                     //    standing solidly on the room floor and reaching UP to the wall clock digits!
-                    val roomFloorY = LivingDioramaCanvas.computeFloorY(stageRect, showStatusPill = false)
-                    val mechPx = LivingDioramaCanvas.computeDioramaPixelSize(stageRect)
+                    val roomFloorY = computeFloorY(stageRect, showStatusPill = false)
+                    val mechPx = computeDioramaPixelSize(stageRect, isUnifiedMode = true)
                     drawClockMechanicsOverlay(
                         geometry = geometry,
                         floorY = roomFloorY,
@@ -360,8 +365,10 @@ fun ClockScreen(
                         isAlarmSnoozed = isAlarmSnoozed
                     )
 
-                    // Clock Mechanic works right from the bottom frame of the Left Clock Panel!
-                    val splitMechPx = (min(clockPanelRect.width, clockPanelRect.height) / 72f).coerceIn(2.0f, 18.0f)
+                    // Clock Mechanic works right from the bottom frame of the Left Clock Panel,
+                    // scaled cleanly to match the finer 16×26 sprite density!
+                    val splitMechPx = (min(clockPanelRect.width, clockPanelRect.height) / 110f)
+                        .coerceIn(1.5f, 10.0f)
                     drawClockMechanicsOverlay(
                         geometry = geometry,
                         floorY = clockPanelRect.bottom - splitMechPx * 2.5f,
@@ -370,32 +377,29 @@ fun ClockScreen(
                         digitState = digitState
                     )
 
-                    // 2) Draw Right Framed Diorama Pane with smooth room crossfade
-                    if (sceneFade.value < 0.995f && previousSceneKind != currentSceneKind) {
-                        drawLivingDiorama(
-                            stageRect = dioramaRect,
-                            palette = activePalette,
-                            weather = weather,
-                            buddyState = buddyState,
-                            animTimeSec = buddyState.animTimeSec,
-                            sceneKindOverride = previousSceneKind,
-                            sceneAlpha = 1f - sceneFade.value,
-                            clockBoardRect = null,
-                            isUnifiedMode = false,
-                            showStatusPill = true
-                        )
-                    }
+                    // 2) Draw Right Framed Diorama Pane (cozy camera-follow + cutaway architecture)
                     drawLivingDiorama(
                         stageRect = dioramaRect,
-                        palette = activePalette,
-                        weather = weather,
                         buddyState = buddyState,
-                        animTimeSec = buddyState.animTimeSec,
-                        sceneKindOverride = currentSceneKind,
-                        sceneAlpha = sceneFade.value,
-                        clockBoardRect = null,
+                        weather = weather,
+                        palette = activePalette,
                         isUnifiedMode = false,
-                        showStatusPill = true
+                        showStatusPill = true,
+                        backlightBoost = backlightBoost,
+                        animTimeSec = buddyState.animTimeSec
+                    )
+                    if (sceneFade.value < 0.995f) {
+                        drawRect(
+                            color = activePalette.wallTint.copy(alpha = (1f - sceneFade.value) * 0.72f),
+                            topLeft = dioramaRect.topLeft,
+                            size = dioramaRect.size
+                        )
+                    }
+                    // Symmetric outer bezel + 1px recessed inner bevel matching Left Clock Panel
+                    drawMatchingSplitPanelFrame(
+                        panelRect = dioramaRect,
+                        referenceRect = clockPanelRect,
+                        palette = activePalette
                     )
                 }
             }
@@ -525,22 +529,32 @@ private fun FloatingLcdTopHud(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HudChipButton(
+            LcdTwoOptionSlider(
+                selectedRight = layout == ClockLayout.UNIFIED_LCD,
+                leftLabel = "SPLIT",
+                rightLabel = "UNIFIED",
+                onSelectRight = { selectUnified ->
+                    if (selectUnified != (layout == ClockLayout.UNIFIED_LCD)) {
+                        onToggleLayout()
+                    }
+                },
                 palette = palette,
-                icon = if (layout == ClockLayout.UNIFIED_LCD) Icons.Outlined.ViewSidebar else Icons.Outlined.ViewAgenda,
-                label = if (layout == ClockLayout.UNIFIED_LCD) "SPLIT" else "UNIFIED",
-                compact = compact,
-                highlighted = false,
-                onClick = onToggleLayout
+                modifier = Modifier.width(if (compact) 114.dp else 132.dp),
+                compact = true
             )
 
-            HudChipButton(
+            LcdTwoOptionSlider(
+                selectedRight = themeMode == ClockThemeMode.NIGHT_GLOW,
+                leftLabel = "DAY",
+                rightLabel = "NIGHT",
+                onSelectRight = { selectNight ->
+                    if (selectNight != (themeMode == ClockThemeMode.NIGHT_GLOW)) {
+                        onToggleTheme()
+                    }
+                },
                 palette = palette,
-                icon = if (themeMode == ClockThemeMode.DAY_LCD) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
-                label = if (themeMode == ClockThemeMode.DAY_LCD) "NIGHT" else "DAY",
-                compact = compact,
-                highlighted = false,
-                onClick = onToggleTheme
+                modifier = Modifier.width(if (compact) 96.dp else 112.dp),
+                compact = true
             )
 
             HudChipButton(

@@ -55,7 +55,8 @@ class OpenMeteoClient {
             val lonStr = String.format(Locale.US, "%.4f", longitude)
             val endpoint =
                 "https://api.open-meteo.com/v1/forecast?latitude=$latStr&longitude=$lonStr" +
-                    "&current=temperature_2m,weather_code,is_day&timezone=auto"
+                    "&current=temperature_2m,weather_code,is_day" +
+                    "&daily=sunrise,sunset&forecast_days=1&timezone=auto"
             val body = httpGet(endpoint) ?: return@withContext null
             parseWeatherJson(
                 json = body,
@@ -135,6 +136,16 @@ class OpenMeteoClient {
                 true
             }
 
+            val daily = root.optJSONObject("daily")
+            val sunriseRaw = daily?.optJSONArray("sunrise")
+                ?.takeIf { it.length() > 0 && !it.isNull(0) }
+                ?.optString(0)
+            val sunsetRaw = daily?.optJSONArray("sunset")
+                ?.takeIf { it.length() > 0 && !it.isNull(0) }
+                ?.optString(0)
+            val sunriseMinuteOfDay = parseIsoMinuteOfDay(sunriseRaw) ?: DEFAULT_SUNRISE_MINUTE
+            val sunsetMinuteOfDay = parseIsoMinuteOfDay(sunsetRaw) ?: DEFAULT_SUNSET_MINUTE
+
             WeatherState(
                 cityName = cityName,
                 latitude = lat,
@@ -143,11 +154,32 @@ class OpenMeteoClient {
                 weatherCondition = mapWmoCode(weatherCode),
                 isDaylight = isDay,
                 lastUpdatedEpochMs = nowMs,
-                isManualFallback = false
+                isManualFallback = false,
+                sunriseMinuteOfDay = sunriseMinuteOfDay,
+                sunsetMinuteOfDay = sunsetMinuteOfDay
             )
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Parses an Open-Meteo ISO local timestamp such as `"2026-12-28T06:18"` (or with seconds)
+     * into minutes since midnight (`0..1439`). Returns `null` if absent or malformed.
+     */
+    fun parseIsoMinuteOfDay(isoTimestamp: String?): Int? {
+        if (isoTimestamp.isNullOrBlank()) return null
+        val trimmed = isoTimestamp.trim()
+        val tIndex = trimmed.indexOf('T').let { if (it >= 0) it else trimmed.indexOf('t') }
+        if (tIndex < 0 || tIndex + 1 >= trimmed.length) return null
+        val timePart = trimmed.substring(tIndex + 1)
+        val segments = timePart.split(':')
+        if (segments.size < 2) return null
+        val hour = segments[0].toIntOrNull() ?: return null
+        val minuteStr = segments[1].takeWhile { it.isDigit() }
+        val minute = minuteStr.toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return hour * 60 + minute
     }
 
     fun mapWmoCode(code: Int): WeatherCondition {
@@ -188,5 +220,7 @@ class OpenMeteoClient {
 
     companion object {
         private const val TIMEOUT_MS = 6_000
+        const val DEFAULT_SUNRISE_MINUTE = 360
+        const val DEFAULT_SUNSET_MINUTE = 1080
     }
 }

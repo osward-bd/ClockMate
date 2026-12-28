@@ -90,11 +90,26 @@ data class WeatherState(
     val weatherCondition: WeatherCondition = WeatherCondition.CLEAR,
     val isDaylight: Boolean = true,
     val lastUpdatedEpochMs: Long = 0L,
-    val isManualFallback: Boolean = false
+    val isManualFallback: Boolean = false,
+    val sunriseMinuteOfDay: Int = 360,
+    val sunsetMinuteOfDay: Int = 1080
 ) {
     fun displayTemperature(unit: TempUnit): Double = when (unit) {
         TempUnit.CELSIUS -> temperatureCelsius
         TempUnit.FAHRENHEIT -> temperatureCelsius * 9.0 / 5.0 + 32.0
+    }
+
+    fun isDaylightAt(minuteOfDay: Int): Boolean {
+        val m = ((minuteOfDay % 1440) + 1440) % 1440
+        val rise = sunriseMinuteOfDay.coerceIn(0, 1439)
+        val set = sunsetMinuteOfDay.coerceIn(0, 1439)
+        return if (rise < set) {
+            m in rise until set
+        } else if (rise > set) {
+            m >= rise || m < set
+        } else {
+            isDaylight
+        }
     }
 }
 
@@ -169,5 +184,7 @@ data class BuddyRenderState(
     val keysHungOnHook: Boolean,
     val lampOn: Boolean,
     val holdingCoffee: Boolean,
-    val statusLabel: String
+    val statusLabel: String,
+    val isMoving: Boolean = false,
+    val walkCyclePhase: Float = 0f
 )

@@ -6,6 +6,10 @@ enum class MechanicAction {
     CLIMBING_LADDER,
     DISASSEMBLING,
     CARRYING_OLD_BAR,
+    TRANSFERRING_BAR,
+    STASHING_IN_BAG,
+    FETCHING_FROM_BAG,
+    CARRYING_NEW_BAR,
     FETCHING_NEW_BAR,
     ASSEMBLING,
     ALARM_BANGING,
@@ -28,7 +32,13 @@ data class MechanicActorState(
     val carriedSegmentProgress: Float, // 0f..1f
     val showSparks: Boolean,
     val sparkSeed: Int,
-    val animTimeSec: Float
+    val animTimeSec: Float,
+    val carriedSegmentStart: Pair<Int, SegmentId>? = null,
+    val carriedSegmentDest: Pair<Int, SegmentId>? = null,
+    val bagBarCount: Int = 0,
+    val bringingSpareBarsIn: Boolean = false,
+    val carryingLoadedBagOut: Boolean = false,
+    val facingRight: Boolean = !isHelper
 )
 
 data class ClockDigitRenderState(
@@ -43,8 +53,13 @@ data class ClockDigitRenderState(
 
 /**
  * Pure, stateless choreography controller driving the Clock Mechanic (and optional multi-digit
- * helper crew member) across pre-roll segment disassembly/assembly, live minute rollovers,
- * manual previews, and alarm ringing/snooze reactions.
+ * helper crew member) across physically conserved pre-roll segment transfers, toolbag stashing,
+ * off-screen spare delivery, live minute rollovers, manual previews, and alarm reactions.
+ *
+ * Strict Physical Segment Conservation Law:
+ * Every 7-segment bar is accounted for on every single frame — mounted in [ClockDigitRenderState.litSegmentsPerDigit],
+ * detaching in [ClockDigitRenderState.detachingSegments], held/transferred in [MechanicActorState.carriedSegment],
+ * attaching in [ClockDigitRenderState.attachingSegments], or stored in [MechanicActorState.bagBarCount].
  */
 class ClockMechanicController {
 
@@ -70,22 +85,28 @@ class ClockMechanicController {
         previewToTime = previewToTime
     )
 
+    private data class ScheduledTask(
+        val task: SegmentTask,
+        val startAtTop: Boolean,
+        val prevX: Float,
+        val prevLadderX: Float,
+        val prevDigitIndex: Int,
+        val bagBarsBefore: Int,
+        val startFrac: Float,
+        val endFrac: Float
+    )
+
     companion object {
         const val PRE_ROLL_START_SECOND = 53.0f
         const val POST_ROLL_END_SECOND = 1.4f
         const val CHOREOGRAPHY_ROLLOVER_SEC = 7.0f
         const val CHOREOGRAPHY_TOTAL_SEC = 8.4f
 
-        private const val T_WALK_IN_END = 1.1f
-        private const val T_CLIMB_END = 1.8f
-        private const val T_DISASSEMBLE_END = 4.2f
-        private const val T_ASSEMBLE_END = 6.95f
+        private const val T_WALK_IN_END = 1.0f
+        private const val T_WORK_END = 6.95f
         private const val T_ROLLOVER = 7.0f
-        private const val T_CELEBRATE_END = 7.5f
+        private const val T_CELEBRATE_END = 7.4f
         private const val T_WALK_OUT_END = 8.4f
-
-        private const val DETACH_ACTIVE_FRACTION = 0.72f
-        private const val FETCH_PREFIX_FRACTION = 0.15f
 
         fun evaluate(
             hour24: Int,
@@ -246,17 +267,17 @@ class ClockMechanicController {
                 )
             }
 
-            // Partition changing digits across the primary mechanic (right) and optional helper (left).
-            val primaryAssigned: List<DigitSegmentTransition>
-            val helperAssigned: List<DigitSegmentTransition>
-            if (transitions.size >= 2) {
-                val primaryCount = (transitions.size + 1) / 2
-                primaryAssigned = transitions.take(primaryCount) // rightmost-first, e.g. [3] or [3, 2]
-                // Reverse helper list so helper starts on the leftmost changing digit after entering from left.
-                helperAssigned = transitions.drop(primaryCount).reversed() // e.g. [2], [1], or [0, 1]
-            } else {
-                primaryAssigned = transitions
-                helperAssigned = emptyList()
+            val plan = SevenSegmentDiffEngine.buildConservationPlan(transitions)
+            val (primaryTasks, helperTasks) = assignTasksToCrew(transitions, plan)
+
+            if (primaryTasks.isEmpty()) {
+                val displayTime = if (t >= T_ROLLOVER) toTime else fromTime
+                return idleState(
+                    hour24 = displayTime.first,
+                    minute = displayTime.second,
+                    use24Hour = use24Hour,
+                    animTimeSec = t
+                )
             }
 
             val litSegments = Array<MutableSet<SegmentId>>(4) { idx ->
@@ -265,19 +286,19 @@ class ClockMechanicController {
             val detaching = mutableMapOf<Int, Pair<SegmentId, Float>>()
             val attaching = mutableMapOf<Int, Pair<SegmentId, Float>>()
 
-            val primaryActor = evaluateActorForAssignedDigits(
+            val primaryActor = evaluateActorForTasks(
                 isHelper = false,
-                assigned = primaryAssigned,
+                tasks = primaryTasks,
                 t = t,
                 litSegments = litSegments,
                 detaching = detaching,
                 attaching = attaching
             )
 
-            val helperActor = if (helperAssigned.isNotEmpty()) {
-                evaluateActorForAssignedDigits(
+            val helperActor = if (helperTasks.isNotEmpty()) {
+                evaluateActorForTasks(
                     isHelper = true,
-                    assigned = helperAssigned,
+                    tasks = helperTasks,
                     t = t,
                     litSegments = litSegments,
                     detaching = detaching,
@@ -299,16 +320,133 @@ class ClockMechanicController {
             )
         }
 
-        private fun evaluateActorForAssignedDigits(
+        private fun assignTasksToCrew(
+            transitions: List<DigitSegmentTransition>,
+            plan: ConservationPlan
+        ): Pair<List<SegmentTask>, List<SegmentTask>> {
+            val allTasks = plan.toTasks()
+            if (transitions.size < 2 || allTasks.size < 2) {
+                val allDigits = transitions.map { it.digitIndex }.toSet()
+                return orderActorTasks(
+                    tasks = allTasks,
+                    isHelper = false,
+                    ownDigits = allDigits,
+                    prioritizeTargetDigit = null
+                ) to emptyList()
+            }
+
+            val primaryCount = (transitions.size + 1) / 2
+            val primaryDigits = transitions.take(primaryCount).map { it.digitIndex }.toSet()
+            val helperDigits = transitions.drop(primaryCount).map { it.digitIndex }.toSet()
+
+            val rawPrimary = mutableListOf<SegmentTask>()
+            val rawHelper = mutableListOf<SegmentTask>()
+
+            for (transfer in plan.reused) {
+                if (transfer.from.digitIndex in primaryDigits) {
+                    rawPrimary += SegmentTask.Reuse(transfer)
+                } else {
+                    rawHelper += SegmentTask.Reuse(transfer)
+                }
+            }
+            for (slot in plan.surplusToBag) {
+                if (slot.digitIndex in primaryDigits) {
+                    rawPrimary += SegmentTask.RemoveToBag(slot)
+                } else {
+                    rawHelper += SegmentTask.RemoveToBag(slot)
+                }
+            }
+            for (slot in plan.neededFromBag) {
+                if (slot.digitIndex in primaryDigits) {
+                    rawPrimary += SegmentTask.InstallFromBag(slot)
+                } else {
+                    rawHelper += SegmentTask.InstallFromBag(slot)
+                }
+            }
+
+            if (rawPrimary.isEmpty() && rawHelper.isNotEmpty()) {
+                return orderActorTasks(
+                    tasks = rawHelper,
+                    isHelper = false,
+                    ownDigits = primaryDigits + helperDigits,
+                    prioritizeTargetDigit = null
+                ) to emptyList()
+            }
+
+            // If one mechanic has only a single cross-side Reuse targeting a digit on the peer's side
+            // (e.g. 08:59 -> 09:00 where helper moves (1,E)->(2,E)), let the peer finish that shared
+            // digit first so their ASSEMBLING phases never overlap on the same digit socket.
+            val helperSingleCrossTarget = rawHelper.singleOrNull()
+                ?.let { it as? SegmentTask.Reuse }
+                ?.takeIf { it.transfer.to.digitIndex in primaryDigits }
+                ?.transfer?.to?.digitIndex
+
+            val primarySingleCrossTarget = rawPrimary.singleOrNull()
+                ?.let { it as? SegmentTask.Reuse }
+                ?.takeIf { it.transfer.to.digitIndex in helperDigits }
+                ?.transfer?.to?.digitIndex
+
+            val orderedPrimary = orderActorTasks(
+                tasks = rawPrimary,
+                isHelper = false,
+                ownDigits = primaryDigits,
+                prioritizeTargetDigit = helperSingleCrossTarget
+            )
+            val orderedHelper = if (rawHelper.isNotEmpty()) {
+                orderActorTasks(
+                    tasks = rawHelper,
+                    isHelper = true,
+                    ownDigits = helperDigits,
+                    prioritizeTargetDigit = primarySingleCrossTarget
+                )
+            } else {
+                emptyList()
+            }
+
+            return orderedPrimary to orderedHelper
+        }
+
+        private fun orderActorTasks(
+            tasks: List<SegmentTask>,
             isHelper: Boolean,
-            assigned: List<DigitSegmentTransition>,
+            ownDigits: Set<Int>,
+            prioritizeTargetDigit: Int?
+        ): List<SegmentTask> {
+            if (tasks.size <= 1) return tasks
+
+            fun isCrossSideReuse(task: SegmentTask): Boolean =
+                task is SegmentTask.Reuse && task.transfer.to.digitIndex !in ownDigits
+
+            fun categoryRank(task: SegmentTask): Int = when {
+                prioritizeTargetDigit != null && taskStartDigit(task) == prioritizeTargetDigit -> 0
+                isCrossSideReuse(task) -> 1
+                task is SegmentTask.Reuse -> 2
+                task is SegmentTask.RemoveToBag -> 3
+                else -> 4 // InstallFromBag
+            }
+
+            return tasks.sortedWith(
+                compareBy<SegmentTask>(
+                    { categoryRank(it) },
+                    {
+                        val d = taskStartDigit(it)
+                        if (isHelper) d else -d
+                    }
+                )
+            )
+        }
+
+        private fun evaluateActorForTasks(
+            isHelper: Boolean,
+            tasks: List<SegmentTask>,
             t: Float,
             litSegments: Array<MutableSet<SegmentId>>,
             detaching: MutableMap<Int, Pair<SegmentId, Float>>,
             attaching: MutableMap<Int, Pair<SegmentId, Float>>
         ): MechanicActorState {
-            val firstTransition = assigned.first()
-            val firstDigit = firstTransition.digitIndex
+            val initialBagBars = tasks.count { it is SegmentTask.InstallFromBag }
+            val finalBagBars = tasks.count { it is SegmentTask.RemoveToBag }
+            val firstDigit = taskStartDigit(tasks.first())
             val firstX = SevenSegmentModel.digitAnchorX(firstDigit)
             val entryX = if (isHelper) -0.08f else 1.08f
             val exitX = if (isHelper) -0.10f else 1.10f
@@ -319,7 +457,17 @@ class ClockMechanicController {
             }
             val seedOffset = if (isHelper) 97 else 0
 
-            // Phase 1: Walking in from off-screen and unfolding toolbox + ladder (0.0 .. 1.1)
+            // Build weighted schedule across [0f, 1f] for the work window [T_WALK_IN_END, T_WORK_END].
+            val schedule = buildTaskSchedule(
+                tasks = tasks,
+                initialBagBars = initialBagBars,
+                firstDigit = firstDigit,
+                firstX = firstX,
+                toolboxBaseX = toolboxBaseX
+            )
+
+            // Phase 1: Walk in from off-screen (carrying exact spare deficit if initialBagBars > 0)
+            // and place toolbag / parts cart + unfold ladder (0.0 .. 1.0).
             if (t < T_WALK_IN_END) {
                 val p = smoothStep(t / T_WALK_IN_END)
                 val x = lerp(entryX, firstX, p)
@@ -337,308 +485,766 @@ class ClockMechanicController {
                     carriedSegmentProgress = 0f,
                     showSparks = false,
                     sparkSeed = 0,
-                    animTimeSec = t
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = initialBagBars,
+                    bringingSpareBarsIn = initialBagBars > 0,
+                    carryingLoadedBagOut = false,
+                    facingRight = firstX >= entryX
                 )
             }
 
-            // Phase 2: Climbing the unfolded step-ladder to digit height (1.1 .. 1.8)
-            if (t < T_CLIMB_END) {
-                val p = smoothStep((t - T_WALK_IN_END) / (T_CLIMB_END - T_WALK_IN_END))
-                return MechanicActorState(
+            // Phase 2: Execute conserved tasks smoothly in sub-phases (1.0 .. 6.95).
+            if (t < T_WORK_END) {
+                val workFrac = ((t - T_WALK_IN_END) / (T_WORK_END - T_WALK_IN_END)).coerceIn(0f, 0.99999f)
+                val activeIdx = schedule.indexOfFirst { workFrac < it.endFrac }
+                    .let { if (it < 0) schedule.lastIndex else it }
+
+                // Apply completed earlier tasks to litSegments.
+                for (i in 0 until activeIdx) {
+                    applyCompletedTask(schedule[i].task, litSegments)
+                }
+
+                val active = schedule[activeIdx]
+                val span = (active.endFrac - active.startFrac).coerceAtLeast(0.0001f)
+                val taskFrac = ((workFrac - active.startFrac) / span).coerceIn(0f, 1f)
+
+                return evaluateActiveTask(
                     isHelper = isHelper,
-                    action = MechanicAction.CLIMBING_LADDER,
-                    targetDigitIndex = firstDigit,
-                    normalizedX = firstX,
-                    climbProgress = p,
-                    ladderVisible = true,
-                    ladderX = firstX,
-                    toolboxVisible = true,
-                    toolboxX = toolboxBaseX,
-                    carriedSegment = null,
-                    carriedSegmentProgress = 0f,
-                    showSparks = false,
-                    sparkSeed = 0,
-                    animTimeSec = t
+                    scheduled = active,
+                    taskFrac = taskFrac,
+                    toolboxBaseX = toolboxBaseX,
+                    t = t,
+                    seedOffset = seedOffset,
+                    litSegments = litSegments,
+                    detaching = detaching,
+                    attaching = attaching
                 )
             }
 
-            // Phase 3: Disassembling segmentsToRemove across assigned digits (1.8 .. 4.2)
-            if (t < T_DISASSEMBLE_END) {
-                val phaseFrac = ((t - T_CLIMB_END) / (T_DISASSEMBLE_END - T_CLIMB_END)).coerceIn(0f, 0.9999f)
-                val slotCount = assigned.size
-                val slotScaled = phaseFrac * slotCount
-                val activeSlot = slotScaled.toInt().coerceIn(0, slotCount - 1)
-                val slotFrac = (slotScaled - activeSlot).coerceIn(0f, 1f)
-
-                // Digits in earlier slots have already finished disassembly.
-                for (i in 0 until activeSlot) {
-                    val done = assigned[i]
-                    litSegments[done.digitIndex] = done.unchangedSegments.toMutableSet()
-                }
-
-                val current = assigned[activeSlot]
-                val targetX = SevenSegmentModel.digitAnchorX(current.digitIndex)
-                val prevX = if (activeSlot > 0) {
-                    SevenSegmentModel.digitAnchorX(assigned[activeSlot - 1].digitIndex)
-                } else {
-                    targetX
-                }
-                val shiftFrac = if (activeSlot > 0) smoothStep((slotFrac / 0.14f).coerceIn(0f, 1f)) else 1f
-                val currentX = lerp(prevX, targetX, shiftFrac)
-
-                val removals = current.segmentsToRemove
-                if (removals.isEmpty()) {
-                    // Nothing to remove (e.g. 1 -> 7, 0 -> 8): mechanic inspects sockets cleanly.
-                    litSegments[current.digitIndex] = current.unchangedSegments.toMutableSet()
-                    return MechanicActorState(
-                        isHelper = isHelper,
-                        action = MechanicAction.DISASSEMBLING,
-                        targetDigitIndex = current.digitIndex,
-                        normalizedX = currentX,
-                        climbProgress = 1f,
-                        ladderVisible = true,
-                        ladderX = currentX,
-                        toolboxVisible = true,
-                        toolboxX = toolboxBaseX,
-                        carriedSegment = null,
-                        carriedSegmentProgress = 0f,
-                        showSparks = false,
-                        sparkSeed = 0,
-                        animTimeSec = t
-                    )
-                }
-
-                val segScaled = slotFrac * removals.size
-                val segIdx = segScaled.toInt().coerceIn(0, removals.size - 1)
-                val segFrac = (segScaled - segIdx).coerceIn(0f, 1f)
-                val activeSeg = removals[segIdx]
-
-                // Keep unchanged segments plus removals that have not been touched yet.
-                val remaining = current.unchangedSegments.toMutableSet()
-                for (rIdx in (segIdx + 1) until removals.size) {
-                    remaining += removals[rIdx]
-                }
-                litSegments[current.digitIndex] = remaining
-
-                val action: MechanicAction
-                val showSparks: Boolean
-                val carriedProgress: Float
-                if (segFrac <= DETACH_ACTIVE_FRACTION) {
-                    val detachProg = (segFrac / DETACH_ACTIVE_FRACTION).coerceIn(0f, 1f)
-                    detaching[current.digitIndex] = activeSeg to detachProg
-                    action = MechanicAction.DISASSEMBLING
-                    showSparks = true
-                    carriedProgress = detachProg
-                } else {
-                    val carryProg = ((segFrac - DETACH_ACTIVE_FRACTION) / (1f - DETACH_ACTIVE_FRACTION))
-                        .coerceIn(0f, 1f)
-                    action = MechanicAction.CARRYING_OLD_BAR
-                    showSparks = false
-                    carriedProgress = carryProg
-                }
-
-                return MechanicActorState(
-                    isHelper = isHelper,
-                    action = action,
-                    targetDigitIndex = current.digitIndex,
-                    normalizedX = currentX,
-                    climbProgress = 1f,
-                    ladderVisible = true,
-                    ladderX = currentX,
-                    toolboxVisible = true,
-                    toolboxX = toolboxBaseX,
-                    carriedSegment = activeSeg,
-                    carriedSegmentProgress = carriedProgress,
-                    showSparks = showSparks,
-                    sparkSeed = (t * 15f).toInt() + current.digitIndex * 31 + seedOffset,
-                    animTimeSec = t
-                )
+            // Once t >= T_WORK_END, every task in this actor's queue has completed cleanly.
+            for (scheduled in schedule) {
+                applyCompletedTask(scheduled.task, litSegments)
             }
 
-            // All removals are complete once t >= T_DISASSEMBLE_END.
-            // Assemble in reverse order so the mechanic starts at the digit they just finished
-            // disassembling and returns to firstDigit right before celebrating & exiting.
-            val assembleOrder = assigned.reversed()
+            val lastTask = tasks.last()
+            val endAtTop = taskEndsAtTop(lastTask)
+            val endDigit = taskEndDigit(lastTask)
+            val endLadderX = SevenSegmentModel.digitAnchorX(endDigit)
+            val endActorX = if (endAtTop) endLadderX else toolboxBaseX
+            val endClimb = if (endAtTop) 1f else 0f
 
-            // Phase 4: Fetching and assembling segmentsToAdd (4.2 .. 6.95)
-            if (t < T_ASSEMBLE_END) {
-                val phaseFrac = ((t - T_DISASSEMBLE_END) / (T_ASSEMBLE_END - T_DISASSEMBLE_END))
-                    .coerceIn(0f, 0.9999f)
-                val slotCount = assembleOrder.size
-                val slotScaled = phaseFrac * slotCount
-                val activeSlot = slotScaled.toInt().coerceIn(0, slotCount - 1)
-                val slotFrac = (slotScaled - activeSlot).coerceIn(0f, 1f)
-
-                for (i in 0 until slotCount) {
-                    val tr = assembleOrder[i]
-                    if (i < activeSlot) {
-                        litSegments[tr.digitIndex] = SevenSegmentModel.segmentsForChar(tr.toChar).toMutableSet()
-                    } else if (i > activeSlot) {
-                        litSegments[tr.digitIndex] = tr.unchangedSegments.toMutableSet()
-                    }
-                }
-
-                val current = assembleOrder[activeSlot]
-                val targetX = SevenSegmentModel.digitAnchorX(current.digitIndex)
-                val prevX = if (activeSlot > 0) {
-                    SevenSegmentModel.digitAnchorX(assembleOrder[activeSlot - 1].digitIndex)
-                } else {
-                    targetX
-                }
-                val shiftFrac = if (activeSlot > 0) smoothStep((slotFrac / 0.14f).coerceIn(0f, 1f)) else 1f
-                val currentX = lerp(prevX, targetX, shiftFrac)
-
-                val additions = current.segmentsToAdd
-                if (additions.isEmpty()) {
-                    // Nothing to add (e.g. '1' -> ' ' on 12:59 -> 01:00): polish & inspect cleanly.
-                    litSegments[current.digitIndex] = current.unchangedSegments.toMutableSet()
-                    return MechanicActorState(
-                        isHelper = isHelper,
-                        action = MechanicAction.ASSEMBLING,
-                        targetDigitIndex = current.digitIndex,
-                        normalizedX = currentX,
-                        climbProgress = 1f,
-                        ladderVisible = true,
-                        ladderX = currentX,
-                        toolboxVisible = true,
-                        toolboxX = toolboxBaseX,
-                        carriedSegment = null,
-                        carriedSegmentProgress = 0f,
-                        showSparks = false,
-                        sparkSeed = 0,
-                        animTimeSec = t
-                    )
-                }
-
-                val segScaled = slotFrac * additions.size
-                val segIdx = segScaled.toInt().coerceIn(0, additions.size - 1)
-                val segFrac = (segScaled - segIdx).coerceIn(0f, 1f)
-                val activeSeg = additions[segIdx]
-
-                // Unchanged segments plus all additions already snapped into place before activeSeg.
-                val assembled = current.unchangedSegments.toMutableSet()
-                for (aIdx in 0 until segIdx) {
-                    assembled += additions[aIdx]
-                }
-                litSegments[current.digitIndex] = assembled
-
-                val action: MechanicAction
-                val showSparks: Boolean
-                val carriedProgress: Float
-                if (segFrac < FETCH_PREFIX_FRACTION) {
-                    val fetchProg = (segFrac / FETCH_PREFIX_FRACTION).coerceIn(0f, 1f)
-                    action = MechanicAction.FETCHING_NEW_BAR
-                    showSparks = false
-                    carriedProgress = fetchProg
-                } else {
-                    val attachProg = ((segFrac - FETCH_PREFIX_FRACTION) / (1f - FETCH_PREFIX_FRACTION))
-                        .coerceIn(0f, 1f)
-                    attaching[current.digitIndex] = activeSeg to attachProg
-                    action = MechanicAction.ASSEMBLING
-                    showSparks = true
-                    carriedProgress = attachProg
-                }
-
-                return MechanicActorState(
-                    isHelper = isHelper,
-                    action = action,
-                    targetDigitIndex = current.digitIndex,
-                    normalizedX = currentX,
-                    climbProgress = 1f,
-                    ladderVisible = true,
-                    ladderX = currentX,
-                    toolboxVisible = true,
-                    toolboxX = toolboxBaseX,
-                    carriedSegment = activeSeg,
-                    carriedSegmentProgress = carriedProgress,
-                    showSparks = showSparks,
-                    sparkSeed = (t * 15f).toInt() + current.digitIndex * 31 + seedOffset,
-                    animTimeSec = t
-                )
-            }
-
-            // From t >= 6.95f onward, every assigned digit has all target segments snapped flush in place.
-            for (tr in assigned) {
-                litSegments[tr.digitIndex] = SevenSegmentModel.segmentsForChar(tr.toChar).toMutableSet()
-            }
-
-            // Brief final wrench lock-in right before :00.0 (6.95 .. 7.0)
+            // Brief final lock-in / bag-clasp beat right before :00.0 (6.95 .. 7.0).
             if (t < T_ROLLOVER) {
-                val hadAdditions = assigned.any { it.segmentsToAdd.isNotEmpty() }
                 return MechanicActorState(
                     isHelper = isHelper,
-                    action = MechanicAction.ASSEMBLING,
-                    targetDigitIndex = firstDigit,
-                    normalizedX = firstX,
-                    climbProgress = 1f,
+                    action = if (endAtTop) MechanicAction.ASSEMBLING else MechanicAction.STASHING_IN_BAG,
+                    targetDigitIndex = endDigit,
+                    normalizedX = endActorX,
+                    climbProgress = endClimb,
                     ladderVisible = true,
-                    ladderX = firstX,
+                    ladderX = endLadderX,
                     toolboxVisible = true,
                     toolboxX = toolboxBaseX,
                     carriedSegment = null,
                     carriedSegmentProgress = 1f,
-                    showSparks = hadAdditions,
-                    sparkSeed = (t * 15f).toInt() + firstDigit * 31 + seedOffset,
-                    animTimeSec = t
+                    showSparks = endAtTop,
+                    sparkSeed = (t * 15f).toInt() + endDigit * 31 + seedOffset,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = finalBagBars,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
                 )
             }
 
-            // Phase 5: Brief celebration / wipe-brow on the ladder at rollover (7.0 .. 7.5)
+            // Phase 3: Brief satisfied nod / celebration at rollover (7.0 .. 7.4).
             if (t < T_CELEBRATE_END) {
                 return MechanicActorState(
                     isHelper = isHelper,
                     action = MechanicAction.CELEBRATING,
-                    targetDigitIndex = firstDigit,
-                    normalizedX = firstX,
-                    climbProgress = 1f,
+                    targetDigitIndex = endDigit,
+                    normalizedX = endActorX,
+                    climbProgress = endClimb,
                     ladderVisible = true,
-                    ladderX = firstX,
+                    ladderX = endLadderX,
                     toolboxVisible = true,
                     toolboxX = toolboxBaseX,
                     carriedSegment = null,
                     carriedSegmentProgress = 0f,
                     showSparks = false,
                     sparkSeed = 0,
-                    animTimeSec = t
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = finalBagBars,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
                 )
             }
 
-            // Phase 6: Climbing down and walking smoothly off-screen (7.5 .. 8.4)
-            val climbDownEnd = 7.85f
+            // Phase 4: Climb down (if at top), pick up toolbag/cart (with any stashed surplus bars)
+            // and folded ladder, then walk smoothly off-screen (7.4 .. 8.4).
             val climbProgress: Float
             val currentX: Float
             val ladderVisible: Boolean
             val toolboxVisible: Boolean
-            if (t < climbDownEnd) {
-                val downFrac = smoothStep((t - T_CELEBRATE_END) / (climbDownEnd - T_CELEBRATE_END))
-                climbProgress = 1f - downFrac
-                currentX = firstX
-                ladderVisible = true
-                toolboxVisible = true
+
+            if (endAtTop) {
+                val climbDownEnd = 7.82f
+                if (t < climbDownEnd) {
+                    val downFrac = smoothStep((t - T_CELEBRATE_END) / (climbDownEnd - T_CELEBRATE_END))
+                    climbProgress = 1f - downFrac
+                    currentX = endLadderX
+                    ladderVisible = true
+                    toolboxVisible = true
+                } else {
+                    val walkFrac = smoothStep((t - climbDownEnd) / (T_WALK_OUT_END - climbDownEnd))
+                    climbProgress = 0f
+                    currentX = lerp(endLadderX, exitX, walkFrac)
+                    ladderVisible = t < 7.95f
+                    toolboxVisible = t < 7.98f
+                }
             } else {
-                val walkFrac = smoothStep((t - climbDownEnd) / (T_WALK_OUT_END - climbDownEnd))
-                climbProgress = 0f
-                currentX = lerp(firstX, exitX, walkFrac)
-                ladderVisible = t < 7.95f
-                toolboxVisible = t < 8.0f
+                val packEnd = 7.62f
+                if (t < packEnd) {
+                    val packFrac = smoothStep((t - T_CELEBRATE_END) / (packEnd - T_CELEBRATE_END))
+                    climbProgress = 0f
+                    currentX = lerp(endActorX, toolboxBaseX, packFrac)
+                    ladderVisible = t < 7.55f
+                    toolboxVisible = t < 7.60f
+                } else {
+                    val walkFrac = smoothStep((t - packEnd) / (T_WALK_OUT_END - packEnd))
+                    climbProgress = 0f
+                    currentX = lerp(toolboxBaseX, exitX, walkFrac)
+                    ladderVisible = false
+                    toolboxVisible = false
+                }
             }
 
             return MechanicActorState(
                 isHelper = isHelper,
                 action = MechanicAction.WALKING_OUT,
-                targetDigitIndex = firstDigit,
+                targetDigitIndex = endDigit,
                 normalizedX = currentX,
                 climbProgress = climbProgress,
                 ladderVisible = ladderVisible,
-                ladderX = firstX,
+                ladderX = endLadderX,
                 toolboxVisible = toolboxVisible,
                 toolboxX = toolboxBaseX,
                 carriedSegment = null,
                 carriedSegmentProgress = 0f,
                 showSparks = false,
                 sparkSeed = 0,
-                animTimeSec = t
+                animTimeSec = t,
+                carriedSegmentStart = null,
+                carriedSegmentDest = null,
+                bagBarCount = finalBagBars,
+                bringingSpareBarsIn = false,
+                carryingLoadedBagOut = finalBagBars > 0,
+                facingRight = exitX >= endLadderX
             )
+        }
+
+        private fun buildTaskSchedule(
+            tasks: List<SegmentTask>,
+            initialBagBars: Int,
+            firstDigit: Int,
+            firstX: Float,
+            toolboxBaseX: Float
+        ): List<ScheduledTask> {
+            val weights = FloatArray(tasks.size)
+            val startAtTopArr = BooleanArray(tasks.size)
+            val prevXArr = FloatArray(tasks.size)
+            val prevLadderXArr = FloatArray(tasks.size)
+            val prevDigitArr = IntArray(tasks.size)
+            val bagBeforeArr = IntArray(tasks.size)
+
+            var atTop = false
+            var curX = firstX
+            var curLadderX = firstX
+            var curDigit = firstDigit
+            var curBag = initialBagBars
+            var totalWeight = 0f
+
+            for (i in tasks.indices) {
+                val task = tasks[i]
+                startAtTopArr[i] = atTop
+                prevXArr[i] = curX
+                prevLadderXArr[i] = curLadderX
+                prevDigitArr[i] = curDigit
+                bagBeforeArr[i] = curBag
+
+                val w = when (task) {
+                    is SegmentTask.Reuse -> if (atTop) 1.0f else 1.15f
+                    is SegmentTask.RemoveToBag -> if (atTop) 1.0f else 1.15f
+                    is SegmentTask.InstallFromBag -> if (atTop) 1.20f else 1.0f
+                }
+                weights[i] = w
+                totalWeight += w
+
+                when (task) {
+                    is SegmentTask.Reuse -> {
+                        atTop = true
+                        curDigit = task.transfer.to.digitIndex
+                        curX = SevenSegmentModel.digitAnchorX(curDigit)
+                        curLadderX = curX
+                    }
+
+                    is SegmentTask.RemoveToBag -> {
+                        atTop = false
+                        curDigit = task.slot.digitIndex
+                        curX = toolboxBaseX
+                        curLadderX = SevenSegmentModel.digitAnchorX(curDigit)
+                        curBag += 1
+                    }
+
+                    is SegmentTask.InstallFromBag -> {
+                        atTop = true
+                        curDigit = task.slot.digitIndex
+                        curX = SevenSegmentModel.digitAnchorX(curDigit)
+                        curLadderX = curX
+                        curBag = (curBag - 1).coerceAtLeast(0)
+                    }
+                }
+            }
+
+            val result = ArrayList<ScheduledTask>(tasks.size)
+            var accum = 0f
+            for (i in tasks.indices) {
+                val startFrac = accum / totalWeight
+                accum += weights[i]
+                val endFrac = if (i == tasks.lastIndex) 1f else accum / totalWeight
+                result += ScheduledTask(
+                    task = tasks[i],
+                    startAtTop = startAtTopArr[i],
+                    prevX = prevXArr[i],
+                    prevLadderX = prevLadderXArr[i],
+                    prevDigitIndex = prevDigitArr[i],
+                    bagBarsBefore = bagBeforeArr[i],
+                    startFrac = startFrac,
+                    endFrac = endFrac
+                )
+            }
+            return result
+        }
+
+        private fun evaluateActiveTask(
+            isHelper: Boolean,
+            scheduled: ScheduledTask,
+            taskFrac: Float,
+            toolboxBaseX: Float,
+            t: Float,
+            seedOffset: Int,
+            litSegments: Array<MutableSet<SegmentId>>,
+            detaching: MutableMap<Int, Pair<SegmentId, Float>>,
+            attaching: MutableMap<Int, Pair<SegmentId, Float>>
+        ): MechanicActorState = when (val task = scheduled.task) {
+            is SegmentTask.Reuse -> evaluateReuseTask(
+                isHelper = isHelper,
+                scheduled = scheduled,
+                transfer = task.transfer,
+                taskFrac = taskFrac,
+                toolboxBaseX = toolboxBaseX,
+                t = t,
+                seedOffset = seedOffset,
+                litSegments = litSegments,
+                detaching = detaching,
+                attaching = attaching
+            )
+
+            is SegmentTask.RemoveToBag -> evaluateRemoveToBagTask(
+                isHelper = isHelper,
+                scheduled = scheduled,
+                slot = task.slot,
+                taskFrac = taskFrac,
+                toolboxBaseX = toolboxBaseX,
+                t = t,
+                seedOffset = seedOffset,
+                litSegments = litSegments,
+                detaching = detaching
+            )
+
+            is SegmentTask.InstallFromBag -> evaluateInstallFromBagTask(
+                isHelper = isHelper,
+                scheduled = scheduled,
+                slot = task.slot,
+                taskFrac = taskFrac,
+                toolboxBaseX = toolboxBaseX,
+                t = t,
+                seedOffset = seedOffset,
+                attaching = attaching
+            )
+        }
+
+        private fun evaluateReuseTask(
+            isHelper: Boolean,
+            scheduled: ScheduledTask,
+            transfer: SegmentTransfer,
+            taskFrac: Float,
+            toolboxBaseX: Float,
+            t: Float,
+            seedOffset: Int,
+            litSegments: Array<MutableSet<SegmentId>>,
+            detaching: MutableMap<Int, Pair<SegmentId, Float>>,
+            attaching: MutableMap<Int, Pair<SegmentId, Float>>
+        ): MechanicActorState {
+            val from = transfer.from
+            val to = transfer.to
+            val fromX = SevenSegmentModel.digitAnchorX(from.digitIndex)
+            val toX = SevenSegmentModel.digitAnchorX(to.digitIndex)
+            val bagCount = scheduled.bagBarsBefore
+
+            val climbEnd = if (scheduled.startAtTop) 0f else 0.18f
+            val detachEnd = if (scheduled.startAtTop) 0.34f else 0.46f
+            val transferEnd = if (scheduled.startAtTop) 0.66f else 0.72f
+
+            // Sub-phase 1: Climb up ladder to source digit (only if starting from floor).
+            if (taskFrac < climbEnd) {
+                val p = smoothStep((taskFrac / climbEnd).coerceIn(0f, 1f))
+                val ladderX = lerp(scheduled.prevLadderX, fromX, smoothStep((taskFrac / (climbEnd * 0.4f)).coerceIn(0f, 1f)))
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.CLIMBING_LADDER,
+                    targetDigitIndex = from.digitIndex,
+                    normalizedX = ladderX,
+                    climbProgress = p,
+                    ladderVisible = true,
+                    ladderX = ladderX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = null,
+                    carriedSegmentProgress = 0f,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // From DISASSEMBLING onward, the bar is detached from its source socket.
+            litSegments[from.digitIndex].remove(from.segment)
+
+            // Sub-phase 2: Unscrew / detach source segment.
+            if (taskFrac < detachEnd) {
+                val detachProg = ((taskFrac - climbEnd) / (detachEnd - climbEnd)).coerceIn(0f, 1f)
+                val x = if (scheduled.startAtTop) {
+                    val shift = smoothStep((detachProg / 0.22f).coerceIn(0f, 1f))
+                    lerp(scheduled.prevX, fromX, shift)
+                } else {
+                    fromX
+                }
+                detaching[from.digitIndex] = from.segment to detachProg
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.DISASSEMBLING,
+                    targetDigitIndex = from.digitIndex,
+                    normalizedX = x,
+                    climbProgress = 1f,
+                    ladderVisible = true,
+                    ladderX = x,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = null,
+                    carriedSegmentProgress = detachProg,
+                    showSparks = true,
+                    sparkSeed = (t * 15f).toInt() + from.digitIndex * 31 + seedOffset,
+                    animTimeSec = t,
+                    carriedSegmentStart = from.toPair(),
+                    carriedSegmentDest = to.toPair(),
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Sub-phase 3: Physically carry & rotate that exact bar directly to destination socket!
+            if (taskFrac < transferEnd) {
+                val transferProg = ((taskFrac - detachEnd) / (transferEnd - detachEnd)).coerceIn(0f, 1f)
+                val eased = smoothStep(transferProg)
+                val x = lerp(fromX, toX, eased)
+                val activeDigit = if (transferProg < 0.5f) from.digitIndex else to.digitIndex
+                val activeSeg = if (transferProg < 0.5f) from.segment else to.segment
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.TRANSFERRING_BAR,
+                    targetDigitIndex = activeDigit,
+                    normalizedX = x,
+                    climbProgress = 1f,
+                    ladderVisible = true,
+                    ladderX = x,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = activeSeg,
+                    carriedSegmentProgress = transferProg,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = from.toPair(),
+                    carriedSegmentDest = to.toPair(),
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false,
+                    facingRight = if (toX != fromX) toX > fromX else isHelper
+                )
+            }
+
+            // Sub-phase 4: Bolt the carried bar cleanly into its destination socket.
+            val attachProg = ((taskFrac - transferEnd) / (1f - transferEnd)).coerceIn(0f, 1f)
+            attaching[to.digitIndex] = to.segment to attachProg
+            return MechanicActorState(
+                isHelper = isHelper,
+                action = MechanicAction.ASSEMBLING,
+                targetDigitIndex = to.digitIndex,
+                normalizedX = toX,
+                climbProgress = 1f,
+                ladderVisible = true,
+                ladderX = toX,
+                toolboxVisible = true,
+                toolboxX = toolboxBaseX,
+                carriedSegment = null,
+                carriedSegmentProgress = attachProg,
+                showSparks = true,
+                sparkSeed = (t * 15f).toInt() + to.digitIndex * 31 + seedOffset,
+                animTimeSec = t,
+                carriedSegmentStart = from.toPair(),
+                carriedSegmentDest = to.toPair(),
+                bagBarCount = bagCount,
+                bringingSpareBarsIn = false,
+                carryingLoadedBagOut = false
+            )
+        }
+
+        private fun evaluateRemoveToBagTask(
+            isHelper: Boolean,
+            scheduled: ScheduledTask,
+            slot: SegmentSlot,
+            taskFrac: Float,
+            toolboxBaseX: Float,
+            t: Float,
+            seedOffset: Int,
+            litSegments: Array<MutableSet<SegmentId>>,
+            detaching: MutableMap<Int, Pair<SegmentId, Float>>
+        ): MechanicActorState {
+            val slotX = SevenSegmentModel.digitAnchorX(slot.digitIndex)
+            val bagCount = scheduled.bagBarsBefore
+
+            val climbEnd = if (scheduled.startAtTop) 0f else 0.20f
+            val detachEnd = if (scheduled.startAtTop) 0.40f else 0.54f
+            val carryDownEnd = if (scheduled.startAtTop) 0.75f else 0.82f
+
+            // Sub-phase 1: Step to ladder & climb up to surplus segment (if starting on floor).
+            if (taskFrac < climbEnd) {
+                val phase = (taskFrac / climbEnd).coerceIn(0f, 1f)
+                val stepPortion = 0.28f
+                val climbProgress: Float
+                val actorX: Float
+                val ladderX: Float
+                if (phase < stepPortion) {
+                    val sp = smoothStep(phase / stepPortion)
+                    climbProgress = 0f
+                    actorX = lerp(scheduled.prevX, slotX, sp)
+                    ladderX = lerp(scheduled.prevLadderX, slotX, sp)
+                } else {
+                    val cp = smoothStep((phase - stepPortion) / (1f - stepPortion))
+                    climbProgress = cp
+                    actorX = slotX
+                    ladderX = slotX
+                }
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.CLIMBING_LADDER,
+                    targetDigitIndex = slot.digitIndex,
+                    normalizedX = actorX,
+                    climbProgress = climbProgress,
+                    ladderVisible = true,
+                    ladderX = ladderX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = null,
+                    carriedSegmentProgress = 0f,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Surplus bar leaves the digit socket once disassembly starts.
+            litSegments[slot.digitIndex].remove(slot.segment)
+
+            // Sub-phase 2: Unscrew surplus segment.
+            if (taskFrac < detachEnd) {
+                val detachProg = ((taskFrac - climbEnd) / (detachEnd - climbEnd)).coerceIn(0f, 1f)
+                val x = if (scheduled.startAtTop) {
+                    val shift = smoothStep((detachProg / 0.22f).coerceIn(0f, 1f))
+                    lerp(scheduled.prevX, slotX, shift)
+                } else {
+                    slotX
+                }
+                detaching[slot.digitIndex] = slot.segment to detachProg
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.DISASSEMBLING,
+                    targetDigitIndex = slot.digitIndex,
+                    normalizedX = x,
+                    climbProgress = 1f,
+                    ladderVisible = true,
+                    ladderX = x,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = null,
+                    carriedSegmentProgress = detachProg,
+                    showSparks = true,
+                    sparkSeed = (t * 15f).toInt() + slot.digitIndex * 31 + seedOffset,
+                    animTimeSec = t,
+                    carriedSegmentStart = slot.toPair(),
+                    carriedSegmentDest = null,
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Sub-phase 3: Carry removed bar down the ladder to floor level.
+            if (taskFrac < carryDownEnd) {
+                val carryProg = ((taskFrac - detachEnd) / (carryDownEnd - detachEnd)).coerceIn(0f, 1f)
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.CARRYING_OLD_BAR,
+                    targetDigitIndex = slot.digitIndex,
+                    normalizedX = slotX,
+                    climbProgress = 1f - smoothStep(carryProg),
+                    ladderVisible = true,
+                    ladderX = slotX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = slot.segment,
+                    carriedSegmentProgress = carryProg,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = slot.toPair(),
+                    carriedSegmentDest = null,
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Sub-phase 4: Walk to floor toolbag / cart and visibly stash the bar inside (`bagBarCount++`).
+            val stashProg = ((taskFrac - carryDownEnd) / (1f - carryDownEnd)).coerceIn(0f, 1f)
+            val dropSplit = 0.55f
+            val actorX = lerp(slotX, toolboxBaseX, smoothStep((stashProg / dropSplit).coerceIn(0f, 1f)))
+            val droppedInBag = stashProg >= dropSplit
+
+            return MechanicActorState(
+                isHelper = isHelper,
+                action = MechanicAction.STASHING_IN_BAG,
+                targetDigitIndex = slot.digitIndex,
+                normalizedX = actorX,
+                climbProgress = 0f,
+                ladderVisible = true,
+                ladderX = slotX,
+                toolboxVisible = true,
+                toolboxX = toolboxBaseX,
+                carriedSegment = if (droppedInBag) null else slot.segment,
+                carriedSegmentProgress = if (droppedInBag) 1f else (stashProg / dropSplit).coerceIn(0f, 1f),
+                showSparks = false,
+                sparkSeed = 0,
+                animTimeSec = t,
+                carriedSegmentStart = if (droppedInBag) null else slot.toPair(),
+                carriedSegmentDest = null,
+                bagBarCount = if (droppedInBag) bagCount + 1 else bagCount,
+                bringingSpareBarsIn = false,
+                carryingLoadedBagOut = false,
+                facingRight = toolboxBaseX >= slotX
+            )
+        }
+
+        private fun evaluateInstallFromBagTask(
+            isHelper: Boolean,
+            scheduled: ScheduledTask,
+            slot: SegmentSlot,
+            taskFrac: Float,
+            toolboxBaseX: Float,
+            t: Float,
+            seedOffset: Int,
+            attaching: MutableMap<Int, Pair<SegmentId, Float>>
+        ): MechanicActorState {
+            val slotX = SevenSegmentModel.digitAnchorX(slot.digitIndex)
+            val bagCount = scheduled.bagBarsBefore
+
+            val climbDownEnd = if (scheduled.startAtTop) 0.20f else 0f
+            val fetchEnd = if (scheduled.startAtTop) 0.38f else 0.24f
+            val carryUpEnd = if (scheduled.startAtTop) 0.64f else 0.54f
+
+            // Sub-phase 1: Climb down to floor bag first if starting at digit height.
+            if (taskFrac < climbDownEnd) {
+                val downProg = smoothStep((taskFrac / climbDownEnd).coerceIn(0f, 1f))
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.CLIMBING_LADDER,
+                    targetDigitIndex = scheduled.prevDigitIndex,
+                    normalizedX = scheduled.prevX,
+                    climbProgress = 1f - downProg,
+                    ladderVisible = true,
+                    ladderX = scheduled.prevLadderX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = null,
+                    carriedSegmentProgress = 0f,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = null,
+                    bagBarCount = bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Sub-phase 2: Reach into toolbag / cart and pull out a spare bar (`bagBarCount--`).
+            if (taskFrac < fetchEnd) {
+                val fetchProg = ((taskFrac - climbDownEnd) / (fetchEnd - climbDownEnd)).coerceIn(0f, 1f)
+                val grabSplit = 0.45f
+                val grabbed = fetchProg >= grabSplit
+                val actorX = if (!grabbed) {
+                    lerp(scheduled.prevX, toolboxBaseX, smoothStep((fetchProg / grabSplit).coerceIn(0f, 1f)))
+                } else {
+                    lerp(toolboxBaseX, slotX, smoothStep(((fetchProg - grabSplit) / (1f - grabSplit)).coerceIn(0f, 1f)))
+                }
+                val ladderX = lerp(scheduled.prevLadderX, slotX, smoothStep(fetchProg))
+
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.FETCHING_FROM_BAG,
+                    targetDigitIndex = slot.digitIndex,
+                    normalizedX = actorX,
+                    climbProgress = 0f,
+                    ladderVisible = true,
+                    ladderX = ladderX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = if (grabbed) slot.segment else null,
+                    carriedSegmentProgress = if (grabbed) {
+                        ((fetchProg - grabSplit) / (1f - grabSplit)).coerceIn(0f, 1f)
+                    } else {
+                        (fetchProg / grabSplit).coerceIn(0f, 1f)
+                    },
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = slot.toPair(),
+                    bagBarCount = if (grabbed) (bagCount - 1).coerceAtLeast(0) else bagCount,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false,
+                    facingRight = if (!grabbed) toolboxBaseX >= scheduled.prevX else slotX >= toolboxBaseX
+                )
+            }
+
+            val remainingBag = (bagCount - 1).coerceAtLeast(0)
+
+            // Sub-phase 3: Climb ladder carrying the spare bar up to the target socket.
+            if (taskFrac < carryUpEnd) {
+                val carryProg = ((taskFrac - fetchEnd) / (carryUpEnd - fetchEnd)).coerceIn(0f, 1f)
+                return MechanicActorState(
+                    isHelper = isHelper,
+                    action = MechanicAction.CARRYING_NEW_BAR,
+                    targetDigitIndex = slot.digitIndex,
+                    normalizedX = slotX,
+                    climbProgress = smoothStep(carryProg),
+                    ladderVisible = true,
+                    ladderX = slotX,
+                    toolboxVisible = true,
+                    toolboxX = toolboxBaseX,
+                    carriedSegment = slot.segment,
+                    carriedSegmentProgress = carryProg,
+                    showSparks = false,
+                    sparkSeed = 0,
+                    animTimeSec = t,
+                    carriedSegmentStart = null,
+                    carriedSegmentDest = slot.toPair(),
+                    bagBarCount = remainingBag,
+                    bringingSpareBarsIn = false,
+                    carryingLoadedBagOut = false
+                )
+            }
+
+            // Sub-phase 4: Bolt the spare bar into its empty socket.
+            val attachProg = ((taskFrac - carryUpEnd) / (1f - carryUpEnd)).coerceIn(0f, 1f)
+            attaching[slot.digitIndex] = slot.segment to attachProg
+            return MechanicActorState(
+                isHelper = isHelper,
+                action = MechanicAction.ASSEMBLING,
+                targetDigitIndex = slot.digitIndex,
+                normalizedX = slotX,
+                climbProgress = 1f,
+                ladderVisible = true,
+                ladderX = slotX,
+                toolboxVisible = true,
+                toolboxX = toolboxBaseX,
+                carriedSegment = null,
+                carriedSegmentProgress = attachProg,
+                showSparks = true,
+                sparkSeed = (t * 15f).toInt() + slot.digitIndex * 31 + seedOffset,
+                animTimeSec = t,
+                carriedSegmentStart = null,
+                carriedSegmentDest = slot.toPair(),
+                bagBarCount = remainingBag,
+                bringingSpareBarsIn = false,
+                carryingLoadedBagOut = false
+            )
+        }
+
+        private fun applyCompletedTask(
+            task: SegmentTask,
+            litSegments: Array<MutableSet<SegmentId>>
+        ) {
+            when (task) {
+                is SegmentTask.Reuse -> {
+                    litSegments[task.transfer.from.digitIndex].remove(task.transfer.from.segment)
+                    litSegments[task.transfer.to.digitIndex].add(task.transfer.to.segment)
+                }
+
+                is SegmentTask.RemoveToBag -> {
+                    litSegments[task.slot.digitIndex].remove(task.slot.segment)
+                }
+
+                is SegmentTask.InstallFromBag -> {
+                    litSegments[task.slot.digitIndex].add(task.slot.segment)
+                }
+            }
+        }
+
+        private fun taskStartDigit(task: SegmentTask): Int = when (task) {
+            is SegmentTask.Reuse -> task.transfer.from.digitIndex
+            is SegmentTask.RemoveToBag -> task.slot.digitIndex
+            is SegmentTask.InstallFromBag -> task.slot.digitIndex
+        }
+
+        private fun taskEndDigit(task: SegmentTask): Int = when (task) {
+            is SegmentTask.Reuse -> task.transfer.to.digitIndex
+            is SegmentTask.RemoveToBag -> task.slot.digitIndex
+            is SegmentTask.InstallFromBag -> task.slot.digitIndex
+        }
+
+        private fun taskEndsAtTop(task: SegmentTask): Boolean = when (task) {
+            is SegmentTask.Reuse -> true
+            is SegmentTask.InstallFromBag -> true
+            is SegmentTask.RemoveToBag -> false
         }
 
         private fun idleState(

@@ -5,6 +5,7 @@ import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.DailySchedule
 import java.time.LocalDateTime
+import kotlin.math.abs
 import kotlin.math.sin
 
 /**
@@ -18,6 +19,13 @@ import kotlin.math.sin
 class AutonomousBuddyEngine(
     private val scheduleResolver: DailyScheduleResolver = DailyScheduleResolver()
 ) {
+
+    private data class WalkMotion(
+        val x: Float,
+        val facingRight: Boolean,
+        val isMoving: Boolean,
+        val walkCyclePhase: Float
+    )
 
     fun evaluate(
         dateTime: LocalDateTime,
@@ -88,7 +96,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = true,
             lampOn = false,
             holdingCoffee = false,
-            statusLabel = if (isAlarmSnoozed) "SLEEP · SNOOZED" else "SLEEP · RESTING"
+            statusLabel = if (isAlarmSnoozed) "SLEEP · SNOOZED" else "SLEEP · RESTING",
+            isMoving = false,
+            walkCyclePhase = 0f
         )
     }
 
@@ -107,16 +117,11 @@ class AutonomousBuddyEngine(
             (elapsedSec / windowSec).coerceIn(0f, 1f)
         }
 
-        val x = if (isAlarmRinging) {
-            BED_X
-        } else {
-            lerp(BED_X, BED_X - 0.04f, smoothstep(progress))
-        }
-
+        // Stay seated cleanly on the mattress wake edge (BED_X) without sliding into the nightstand.
         return BuddyRenderState(
             phase = DailyPhase.WAKING_UP,
             activity = BuddyActivity.WAKING_UP_STRETCH,
-            normalizedX = x.coerceIn(0f, 1f),
+            normalizedX = BED_X,
             facingRight = false,
             animTimeSec = animTimeSec,
             activityProgress = progress,
@@ -126,7 +131,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = true,
             lampOn = true,
             holdingCoffee = false,
-            statusLabel = if (isAlarmRinging) "ALARM · WAKE UP!" else "HOME · WAKING UP"
+            statusLabel = if (isAlarmRinging) "ALARM · WAKE UP!" else "HOME · WAKING UP",
+            isMoving = false,
+            walkCyclePhase = 0f
         )
     }
 
@@ -148,24 +155,44 @@ class AutonomousBuddyEngine(
         val elapsedSec = DailyScheduleResolver.elapsedSecondsSince(dateTime, prepStartMin)
         val progress = (elapsedSec / durationSec).coerceIn(0f, 1f)
 
-        val (x, facingRight) = when {
-            progress < 0.45f -> BATHROOM_SINK_X to false
-            progress < 0.55f -> {
-                val t = smoothstep(((progress - 0.45f) / 0.10f).coerceIn(0f, 1f))
-                lerp(BATHROOM_SINK_X, KITCHEN_STOVE_X, t) to false
-            }
-            progress < 0.85f -> KITCHEN_STOVE_X to true
-            else -> {
-                val t = smoothstep(((progress - 0.85f) / 0.15f).coerceIn(0f, 1f))
-                lerp(KITCHEN_STOVE_X, DOOR_KEY_HOOK_X, t) to false
-            }
+        val motion = when {
+            progress < 0.45f -> WalkMotion(
+                x = BATHROOM_SINK_X,
+                facingRight = false,
+                isMoving = false,
+                walkCyclePhase = 0f
+            )
+            progress < 0.55f -> walkBetween(
+                fromX = BATHROOM_SINK_X,
+                toX = KITCHEN_STOVE_X,
+                rawFraction = (progress - 0.45f) / 0.10f,
+                stationaryFacingRight = false
+            )
+            progress < 0.82f -> WalkMotion(
+                x = KITCHEN_STOVE_X,
+                facingRight = false,
+                isMoving = false,
+                walkCyclePhase = 0f
+            )
+            progress < 0.92f -> walkBetween(
+                fromX = KITCHEN_STOVE_X,
+                toX = DOOR_KEY_HOOK_X,
+                rawFraction = (progress - 0.82f) / 0.10f,
+                stationaryFacingRight = true
+            )
+            else -> WalkMotion(
+                x = DOOR_KEY_HOOK_X,
+                facingRight = true,
+                isMoving = false,
+                walkCyclePhase = 0f
+            )
         }
 
         return BuddyRenderState(
             phase = DailyPhase.MORNING_PREP,
             activity = BuddyActivity.MORNING_WASH_PREP,
-            normalizedX = x.coerceIn(0f, 1f),
-            facingRight = facingRight,
+            normalizedX = motion.x.coerceIn(0f, 1f),
+            facingRight = motion.facingRight,
             animTimeSec = animTimeSec,
             activityProgress = progress,
             wearingPajamas = false,
@@ -174,7 +201,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = progress < 0.92f,
             lampOn = true,
             holdingCoffee = false,
-            statusLabel = "HOME · MORNING PREP"
+            statusLabel = "HOME · MORNING PREP",
+            isMoving = motion.isMoving,
+            walkCyclePhase = motion.walkCyclePhase
         )
     }
 
@@ -189,7 +218,7 @@ class AutonomousBuddyEngine(
         )
         val elapsedSec = DailyScheduleResolver.elapsedSecondsSince(dateTime, startMin)
         val progress = (elapsedSec / (commuteMin * 60f)).coerceIn(0f, 1f)
-        val bikeX = (BIKE_RIDE_X + 0.03f * sin(animTimeSec * 0.7f)).coerceIn(0.45f, 0.51f)
+        val bikeX = (BIKE_RIDE_X + 0.025f * sin(animTimeSec * 0.7f)).coerceIn(0.45f, 0.51f)
 
         return BuddyRenderState(
             phase = DailyPhase.COMMUTING_TO_WORK,
@@ -204,7 +233,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = false,
             lampOn = false,
             holdingCoffee = false,
-            statusLabel = "COMMUTE · ADV160"
+            statusLabel = "COMMUTE · ADV160",
+            isMoving = false,
+            walkCyclePhase = 0f
         )
     }
 
@@ -221,17 +252,26 @@ class AutonomousBuddyEngine(
         // Final 2 minutes before goHomeTime -> packing up desk & heading toward door
         if (secUntilGoHome > 0f && secUntilGoHome <= PACKING_UP_SECONDS) {
             val packProgress = (1f - secUntilGoHome / PACKING_UP_SECONDS).coerceIn(0f, 1f)
-            val x = if (packProgress < 0.65f) {
-                DESK_X
+            val motion = if (packProgress < 0.65f) {
+                WalkMotion(
+                    x = DESK_X,
+                    facingRight = true,
+                    isMoving = false,
+                    walkCyclePhase = 0f
+                )
             } else {
-                val walkT = smoothstep(((packProgress - 0.65f) / 0.35f).coerceIn(0f, 1f))
-                lerp(DESK_X, OFFICE_DOOR_X, walkT)
+                walkBetween(
+                    fromX = DESK_X,
+                    toX = OFFICE_DOOR_X,
+                    rawFraction = (packProgress - 0.65f) / 0.35f,
+                    stationaryFacingRight = true
+                )
             }
             return BuddyRenderState(
                 phase = DailyPhase.WORKING,
                 activity = BuddyActivity.PACKING_UP_WORK,
-                normalizedX = x.coerceIn(0f, 1f),
-                facingRight = true,
+                normalizedX = motion.x.coerceIn(0f, 1f),
+                facingRight = motion.facingRight,
                 animTimeSec = animTimeSec,
                 activityProgress = packProgress,
                 wearingPajamas = false,
@@ -240,7 +280,9 @@ class AutonomousBuddyEngine(
                 keysHungOnHook = false,
                 lampOn = false,
                 holdingCoffee = false,
-                statusLabel = "WORK · PACKING UP"
+                statusLabel = "WORK · PACKING UP",
+                isMoving = motion.isMoving,
+                walkCyclePhase = motion.walkCyclePhase
             )
         }
 
@@ -263,33 +305,61 @@ class AutonomousBuddyEngine(
                 animTimeSec = animTimeSec,
                 activityProgress = (secInBlock / WORK_BLOCK_SECONDS).coerceIn(0f, 1f),
                 holdingCoffee = false,
-                statusLabel = "WORK · TYPING"
+                statusLabel = "WORK · TYPING",
+                isMoving = false,
+                walkCyclePhase = 0f
             )
 
-            // Stretch sequence (~28s stretch near STRETCH_X, then return to desk)
+            // Stretch sequence (walk to STRETCH_X, stretch on sunlit open floor, walk back to desk)
             roll < 0.62f -> when {
-                secInBlock < 28f -> {
-                    val stepT = smoothstep((secInBlock / 3f).coerceIn(0f, 1f))
+                secInBlock < 6f -> {
+                    val motion = walkBetween(
+                        fromX = DESK_X,
+                        toX = STRETCH_X,
+                        rawFraction = secInBlock / 6f,
+                        stationaryFacingRight = true
+                    )
                     workState(
                         activity = BuddyActivity.STRETCHING_AT_WORK,
-                        normalizedX = lerp(DESK_X, STRETCH_X, stepT),
-                        facingRight = true,
+                        normalizedX = motion.x,
+                        facingRight = motion.facingRight,
                         animTimeSec = animTimeSec,
                         activityProgress = (secInBlock / 28f).coerceIn(0f, 1f),
                         holdingCoffee = false,
-                        statusLabel = "WORK · STRETCHING"
+                        statusLabel = "WORK · STRETCHING",
+                        isMoving = motion.isMoving,
+                        walkCyclePhase = motion.walkCyclePhase
                     )
                 }
+                secInBlock < 28f -> workState(
+                    activity = BuddyActivity.STRETCHING_AT_WORK,
+                    normalizedX = STRETCH_X,
+                    facingRight = true,
+                    animTimeSec = animTimeSec,
+                    activityProgress = (secInBlock / 28f).coerceIn(0f, 1f),
+                    holdingCoffee = false,
+                    statusLabel = "WORK · STRETCHING",
+                    isMoving = false,
+                    walkCyclePhase = 0f
+                )
                 secInBlock < 34f -> {
-                    val walkT = smoothstep(((secInBlock - 28f) / 6f).coerceIn(0f, 1f))
+                    val rawT = ((secInBlock - 28f) / 6f).coerceIn(0f, 1f)
+                    val motion = walkBetween(
+                        fromX = STRETCH_X,
+                        toX = DESK_X,
+                        rawFraction = rawT,
+                        stationaryFacingRight = true
+                    )
                     workState(
                         activity = BuddyActivity.WALKING_TO_DESK,
-                        normalizedX = lerp(STRETCH_X, DESK_X, walkT),
-                        facingRight = false,
+                        normalizedX = motion.x,
+                        facingRight = motion.facingRight,
                         animTimeSec = animTimeSec,
-                        activityProgress = walkT,
+                        activityProgress = smoothstep(rawT),
                         holdingCoffee = false,
-                        statusLabel = "WORK · BACK TO DESK"
+                        statusLabel = "WORK · BACK TO DESK",
+                        isMoving = motion.isMoving,
+                        walkCyclePhase = motion.walkCyclePhase
                     )
                 }
                 else -> workState(
@@ -299,22 +369,32 @@ class AutonomousBuddyEngine(
                     animTimeSec = animTimeSec,
                     activityProgress = ((secInBlock - 34f) / (WORK_BLOCK_SECONDS - 34f)).coerceIn(0f, 1f),
                     holdingCoffee = false,
-                    statusLabel = "WORK · TYPING"
+                    statusLabel = "WORK · TYPING",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
             }
 
             // Full coffee loop: WALKING_TO_COFFEE -> BREWING_COFFEE -> SIPPING_COFFEE -> WALKING_TO_DESK -> TYPING_AT_DESK
             else -> when {
                 secInBlock < 16f -> {
-                    val walkT = smoothstep((secInBlock / 16f).coerceIn(0f, 1f))
+                    val rawT = (secInBlock / 16f).coerceIn(0f, 1f)
+                    val motion = walkBetween(
+                        fromX = DESK_X,
+                        toX = COFFEE_X,
+                        rawFraction = rawT,
+                        stationaryFacingRight = false
+                    )
                     workState(
                         activity = BuddyActivity.WALKING_TO_COFFEE,
-                        normalizedX = lerp(DESK_X, COFFEE_X, walkT),
-                        facingRight = false,
+                        normalizedX = motion.x,
+                        facingRight = motion.facingRight,
                         animTimeSec = animTimeSec,
-                        activityProgress = walkT,
+                        activityProgress = smoothstep(rawT),
                         holdingCoffee = false,
-                        statusLabel = "WORK · COFFEE WALK"
+                        statusLabel = "WORK · COFFEE WALK",
+                        isMoving = motion.isMoving,
+                        walkCyclePhase = motion.walkCyclePhase
                     )
                 }
                 secInBlock < 64f -> workState(
@@ -324,7 +404,9 @@ class AutonomousBuddyEngine(
                     animTimeSec = animTimeSec,
                     activityProgress = ((secInBlock - 16f) / 48f).coerceIn(0f, 1f),
                     holdingCoffee = false,
-                    statusLabel = "WORK · BREWING COFFEE"
+                    statusLabel = "WORK · BREWING COFFEE",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
                 secInBlock < 128f -> workState(
                     activity = BuddyActivity.SIPPING_COFFEE,
@@ -333,18 +415,28 @@ class AutonomousBuddyEngine(
                     animTimeSec = animTimeSec,
                     activityProgress = ((secInBlock - 64f) / 64f).coerceIn(0f, 1f),
                     holdingCoffee = true,
-                    statusLabel = "WORK · SIPPING COFFEE"
+                    statusLabel = "WORK · SIPPING COFFEE",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
                 secInBlock < 144f -> {
-                    val walkT = smoothstep(((secInBlock - 128f) / 16f).coerceIn(0f, 1f))
+                    val rawT = ((secInBlock - 128f) / 16f).coerceIn(0f, 1f)
+                    val motion = walkBetween(
+                        fromX = COFFEE_X,
+                        toX = DESK_X,
+                        rawFraction = rawT,
+                        stationaryFacingRight = true
+                    )
                     workState(
                         activity = BuddyActivity.WALKING_TO_DESK,
-                        normalizedX = lerp(COFFEE_X, DESK_X, walkT),
-                        facingRight = true,
+                        normalizedX = motion.x,
+                        facingRight = motion.facingRight,
                         animTimeSec = animTimeSec,
-                        activityProgress = walkT,
+                        activityProgress = smoothstep(rawT),
                         holdingCoffee = true,
-                        statusLabel = "WORK · BACK TO DESK"
+                        statusLabel = "WORK · BACK TO DESK",
+                        isMoving = motion.isMoving,
+                        walkCyclePhase = motion.walkCyclePhase
                     )
                 }
                 else -> workState(
@@ -354,7 +446,9 @@ class AutonomousBuddyEngine(
                     animTimeSec = animTimeSec,
                     activityProgress = ((secInBlock - 144f) / (WORK_BLOCK_SECONDS - 144f)).coerceIn(0f, 1f),
                     holdingCoffee = false,
-                    statusLabel = "WORK · TYPING"
+                    statusLabel = "WORK · TYPING",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
             }
         }
@@ -367,7 +461,9 @@ class AutonomousBuddyEngine(
         animTimeSec: Float,
         activityProgress: Float,
         holdingCoffee: Boolean,
-        statusLabel: String
+        statusLabel: String,
+        isMoving: Boolean = false,
+        walkCyclePhase: Float = 0f
     ): BuddyRenderState = BuddyRenderState(
         phase = DailyPhase.WORKING,
         activity = activity,
@@ -381,7 +477,9 @@ class AutonomousBuddyEngine(
         keysHungOnHook = false,
         lampOn = false,
         holdingCoffee = holdingCoffee,
-        statusLabel = statusLabel
+        statusLabel = statusLabel,
+        isMoving = isMoving,
+        walkCyclePhase = walkCyclePhase
     )
 
     private fun evaluateScheduledBreak(
@@ -417,7 +515,9 @@ class AutonomousBuddyEngine(
                 keysHungOnHook = false,
                 lampOn = false,
                 holdingCoffee = false,
-                statusLabel = "BREAK · LUNCH"
+                statusLabel = "BREAK · LUNCH",
+                isMoving = false,
+                walkCyclePhase = 0f
             )
         } else {
             val sippingPhase = progress < 0.45f
@@ -425,7 +525,7 @@ class AutonomousBuddyEngine(
                 phase = DailyPhase.SCHEDULED_BREAK,
                 activity = if (sippingPhase) BuddyActivity.SIPPING_COFFEE else BuddyActivity.BREAK_READING,
                 normalizedX = BREAK_TABLE_X,
-                facingRight = !sippingPhase,
+                facingRight = false,
                 animTimeSec = animTimeSec,
                 activityProgress = if (sippingPhase) {
                     (progress / 0.45f).coerceIn(0f, 1f)
@@ -438,7 +538,9 @@ class AutonomousBuddyEngine(
                 keysHungOnHook = false,
                 lampOn = false,
                 holdingCoffee = sippingPhase,
-                statusLabel = if (sippingPhase) "BREAK · COFFEE" else "BREAK · READING"
+                statusLabel = if (sippingPhase) "BREAK · COFFEE" else "BREAK · READING",
+                isMoving = false,
+                walkCyclePhase = 0f
             )
         }
     }
@@ -454,7 +556,7 @@ class AutonomousBuddyEngine(
             startMinuteOfDay = schedule.goHomeTime.totalMinutes
         )
         val progress = (elapsedSec / (rideMinutes * 60f)).coerceIn(0f, 1f)
-        val bikeX = (BIKE_RIDE_X + 0.03f * sin(animTimeSec * 0.75f)).coerceIn(0.45f, 0.51f)
+        val bikeX = (BIKE_RIDE_X + 0.025f * sin(animTimeSec * 0.75f)).coerceIn(0.45f, 0.51f)
 
         return BuddyRenderState(
             phase = DailyPhase.MOTORCYCLE_COMMUTE_HOME,
@@ -469,7 +571,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = false,
             lampOn = false,
             holdingCoffee = false,
-            statusLabel = "RIDE HOME · ADV160"
+            statusLabel = "RIDE HOME · ADV160",
+            isMoving = false,
+            walkCyclePhase = 0f
         )
     }
 
@@ -503,19 +607,26 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = false,
                     lampOn = true,
                     holdingCoffee = false,
-                    statusLabel = "HOME · PARKING ADV160"
+                    statusLabel = "HOME · PARKING ADV160",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
             }
 
-            // Act 2 (40%..70%): Walking from porch through home door
+            // Act 2 (40%..70%): Walking cleanly from porch dismount X through front door to key hook
             progress < 0.70f -> {
                 val actProgress = ((progress - 0.40f) / 0.30f).coerceIn(0f, 1f)
-                val x = lerp(PORCH_BIKE_X, DOOR_KEY_HOOK_X, smoothstep(actProgress))
+                val motion = walkBetween(
+                    fromX = PORCH_BIKE_X,
+                    toX = DOOR_KEY_HOOK_X,
+                    rawFraction = actProgress,
+                    stationaryFacingRight = true
+                )
                 BuddyRenderState(
                     phase = DailyPhase.ARRIVING_HOME,
                     activity = BuddyActivity.ENTERING_HOME_DOOR,
-                    normalizedX = x.coerceIn(0f, 1f),
-                    facingRight = true,
+                    normalizedX = motion.x.coerceIn(0f, 1f),
+                    facingRight = motion.facingRight,
                     animTimeSec = animTimeSec,
                     activityProgress = actProgress,
                     wearingPajamas = false,
@@ -524,7 +635,9 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = false,
                     lampOn = true,
                     holdingCoffee = false,
-                    statusLabel = "HOME · ENTERING"
+                    statusLabel = "HOME · ENTERING",
+                    isMoving = motion.isMoving,
+                    walkCyclePhase = motion.walkCyclePhase
                 )
             }
 
@@ -544,7 +657,9 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = true,
                     lampOn = true,
                     holdingCoffee = false,
-                    statusLabel = "HOME · HANGING KEYS"
+                    statusLabel = "HOME · HANGING KEYS",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
             }
         }
@@ -564,19 +679,28 @@ class AutonomousBuddyEngine(
 
         val prevX = homeWaypointFor(previousActivity)
         val targetX = homeWaypointFor(currentActivity)
+        val defaultFacing = when (currentActivity) {
+            BuddyActivity.COOKING_DINNER -> false
+            BuddyActivity.WATERING_PLANT -> true
+            BuddyActivity.READING_ON_COUCH -> true
+            BuddyActivity.WATCHING_TV_GAMING -> true
+            else -> true
+        }
 
-        val (x, facingRight) = if (secInBlock < HOME_WALK_TRANSITION_SECONDS && prevX != targetX) {
-            val walkT = smoothstep((secInBlock / HOME_WALK_TRANSITION_SECONDS).coerceIn(0f, 1f))
-            lerp(prevX, targetX, walkT) to (targetX >= prevX)
+        val motion = if (secInBlock < HOME_WALK_TRANSITION_SECONDS && abs(targetX - prevX) >= WAYPOINT_EPSILON) {
+            walkBetween(
+                fromX = prevX,
+                toX = targetX,
+                rawFraction = secInBlock / HOME_WALK_TRANSITION_SECONDS,
+                stationaryFacingRight = defaultFacing
+            )
         } else {
-            val defaultFacing = when (currentActivity) {
-                BuddyActivity.COOKING_DINNER -> false
-                BuddyActivity.WATERING_PLANT -> true
-                BuddyActivity.READING_ON_COUCH -> true
-                BuddyActivity.WATCHING_TV_GAMING -> false
-                else -> true
-            }
-            targetX to defaultFacing
+            WalkMotion(
+                x = targetX,
+                facingRight = defaultFacing,
+                isMoving = false,
+                walkCyclePhase = 0f
+            )
         }
 
         val prefix = if (phase == DailyPhase.WEEKEND_HOME) "WEEKEND" else "HOME"
@@ -591,8 +715,8 @@ class AutonomousBuddyEngine(
         return BuddyRenderState(
             phase = phase,
             activity = currentActivity,
-            normalizedX = x.coerceIn(0f, 1f),
-            facingRight = facingRight,
+            normalizedX = motion.x.coerceIn(0f, 1f),
+            facingRight = motion.facingRight,
             animTimeSec = animTimeSec,
             activityProgress = (secInBlock / HOME_BLOCK_SECONDS).coerceIn(0f, 1f),
             wearingPajamas = false,
@@ -601,7 +725,9 @@ class AutonomousBuddyEngine(
             keysHungOnHook = true,
             lampOn = true,
             holdingCoffee = false,
-            statusLabel = "$prefix · $labelSuffix"
+            statusLabel = "$prefix · $labelSuffix",
+            isMoving = motion.isMoving,
+            walkCyclePhase = motion.walkCyclePhase
         )
     }
 
@@ -634,24 +760,35 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = true,
                     lampOn = true,
                     holdingCoffee = false,
-                    statusLabel = "HOME · CHANGING CLOTHES"
+                    statusLabel = "HOME · CHANGING CLOTHES",
+                    isMoving = false,
+                    walkCyclePhase = 0f
                 )
             }
 
-            // Act 2 (40%..80%): Brushing teeth in pajamas
+            // Act 2 (40%..80%): Walking from wardrobe to bathroom sink, then brushing teeth in pajamas
             progress < 0.80f -> {
                 val actProgress = ((progress - 0.40f) / 0.40f).coerceIn(0f, 1f)
-                val x = if (actProgress < 0.12f) {
-                    val walkT = smoothstep((actProgress / 0.12f).coerceIn(0f, 1f))
-                    lerp(WARDROBE_X, BATHROOM_SINK_X, walkT)
+                val motion = if (actProgress < 0.12f) {
+                    walkBetween(
+                        fromX = WARDROBE_X,
+                        toX = BATHROOM_SINK_X,
+                        rawFraction = actProgress / 0.12f,
+                        stationaryFacingRight = false
+                    )
                 } else {
-                    BATHROOM_SINK_X
+                    WalkMotion(
+                        x = BATHROOM_SINK_X,
+                        facingRight = false,
+                        isMoving = false,
+                        walkCyclePhase = 0f
+                    )
                 }
                 BuddyRenderState(
                     phase = DailyPhase.PRE_BED_ROUTINE,
                     activity = BuddyActivity.BRUSHING_TEETH,
-                    normalizedX = x.coerceIn(0f, 1f),
-                    facingRight = false,
+                    normalizedX = motion.x.coerceIn(0f, 1f),
+                    facingRight = motion.facingRight,
                     animTimeSec = animTimeSec,
                     activityProgress = actProgress,
                     wearingPajamas = true,
@@ -660,20 +797,35 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = true,
                     lampOn = true,
                     holdingCoffee = false,
-                    statusLabel = "HOME · BRUSHING TEETH"
+                    statusLabel = "HOME · BRUSHING TEETH",
+                    isMoving = motion.isMoving,
+                    walkCyclePhase = motion.walkCyclePhase
                 )
             }
 
-            // Act 3 (80%..100%): Walking to bed, getting under covers, lamp clicks off at end
+            // Act 3 (80%..100%): Walking smoothly to bed, stopping at BED_X, lamp clicks off at end
             else -> {
                 val actProgress = ((progress - 0.80f) / 0.20f).coerceIn(0f, 1f)
-                val walkT = smoothstep((actProgress / 0.75f).coerceIn(0f, 1f))
-                val x = lerp(BATHROOM_SINK_X, BED_X, walkT)
+                val motion = if (actProgress < 0.75f) {
+                    walkBetween(
+                        fromX = BATHROOM_SINK_X,
+                        toX = BED_X,
+                        rawFraction = actProgress / 0.75f,
+                        stationaryFacingRight = false
+                    )
+                } else {
+                    WalkMotion(
+                        x = BED_X,
+                        facingRight = false,
+                        isMoving = false,
+                        walkCyclePhase = 0f
+                    )
+                }
                 BuddyRenderState(
                     phase = DailyPhase.PRE_BED_ROUTINE,
                     activity = BuddyActivity.GETTING_INTO_BED,
-                    normalizedX = x.coerceIn(0f, 1f),
-                    facingRight = actProgress < 0.75f,
+                    normalizedX = motion.x.coerceIn(0f, 1f),
+                    facingRight = motion.facingRight,
                     animTimeSec = animTimeSec,
                     activityProgress = actProgress,
                     wearingPajamas = true,
@@ -682,11 +834,40 @@ class AutonomousBuddyEngine(
                     keysHungOnHook = true,
                     lampOn = actProgress < 0.85f,
                     holdingCoffee = false,
-                    statusLabel = "HOME · GETTING INTO BED"
+                    statusLabel = "HOME · GETTING INTO BED",
+                    isMoving = motion.isMoving,
+                    walkCyclePhase = motion.walkCyclePhase
                 )
             }
         }
     }
+
+    private fun walkBetween(
+        fromX: Float,
+        toX: Float,
+        rawFraction: Float,
+        stationaryFacingRight: Boolean = (toX >= fromX)
+    ): WalkMotion {
+        val clamped = rawFraction.coerceIn(0f, 1f)
+        if (abs(toX - fromX) < WAYPOINT_EPSILON || clamped >= 1f) {
+            return WalkMotion(
+                x = toX,
+                facingRight = stationaryFacingRight,
+                isMoving = false,
+                walkCyclePhase = 0f
+            )
+        }
+        val currentX = lerp(fromX, toX, smoothstep(clamped))
+        return WalkMotion(
+            x = currentX,
+            facingRight = toX >= fromX,
+            isMoving = true,
+            walkCyclePhase = walkPhaseForDistance(fromX, currentX)
+        )
+    }
+
+    private fun walkPhaseForDistance(fromX: Float, currentX: Float): Float =
+        abs(currentX - fromX) * WORLD_WIDTH_U / WALK_STRIDE_U
 
     private fun pickHomeActivity(dayOfYear: Int, blockIndex: Int): BuddyActivity {
         val roll = seededUnitFloat(dayOfYear, blockIndex, HOME_SEED_SALT)
@@ -726,25 +907,30 @@ class AutonomousBuddyEngine(
     }
 
     companion object {
-        // Office waypoints
-        const val COFFEE_X = 0.20f
-        const val DESK_X = 0.42f
-        const val STRETCH_X = 0.56f
-        const val BREAK_TABLE_X = 0.74f
-        const val OFFICE_DOOR_X = 0.90f
+        // Office waypoints (shared with LivingDioramaCanvas v2 floor-anchored layout)
+        const val COFFEE_X = 0.215f
+        const val DESK_X = 0.345f
+        const val STRETCH_X = 0.595f
+        const val BREAK_TABLE_X = 0.765f
+        const val OFFICE_DOOR_X = 0.905f
 
         // Commute road waypoint
         const val BIKE_RIDE_X = 0.48f
 
-        // Home / Apartment waypoints
-        const val PORCH_BIKE_X = 0.14f
-        const val DOOR_KEY_HOOK_X = 0.26f
-        const val KITCHEN_STOVE_X = 0.38f
-        const val COUCH_TV_X = 0.54f
-        const val PLANT_X = 0.66f
-        const val BATHROOM_SINK_X = 0.68f
-        const val WARDROBE_X = 0.74f
-        const val BED_X = 0.84f
+        // Home / Apartment waypoints (shared with LivingDioramaCanvas v2 floor-anchored layout)
+        const val PORCH_BIKE_X = 0.182f
+        const val DOOR_KEY_HOOK_X = 0.282f
+        const val KITCHEN_STOVE_X = 0.395f
+        const val COUCH_TV_X = 0.490f
+        const val PLANT_X = 0.640f
+        const val WARDROBE_X = 0.744f
+        const val BATHROOM_SINK_X = 0.819f
+        const val BED_X = 0.908f
+
+        // Distance-coupled walk-cycle geometry (248u room span, 11u per full 2-step stride)
+        const val WORLD_WIDTH_U = 248f
+        const val WALK_STRIDE_U = 11f
+        private const val WAYPOINT_EPSILON = 1e-4f
 
         private const val WORK_BLOCK_SECONDS = 240f
         private const val PACKING_UP_SECONDS = 120f

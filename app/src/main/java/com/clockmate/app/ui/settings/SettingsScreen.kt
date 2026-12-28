@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -72,6 +71,8 @@ import com.clockmate.app.model.TempUnit
 import com.clockmate.app.model.TimeOfDay
 import com.clockmate.app.model.WeatherCondition
 import com.clockmate.app.model.WeatherState
+import com.clockmate.app.ui.components.LcdSliderSwitch
+import com.clockmate.app.ui.components.LcdTwoOptionSlider
 import com.clockmate.app.ui.theme.LcdPalette
 import com.clockmate.app.ui.theme.resolveLcdPalette
 import com.clockmate.app.weather.OpenMeteoClient
@@ -187,6 +188,8 @@ fun SettingsScreen(
                                 DisplayCard(
                                     palette = palette,
                                     settings = settings,
+                                    effectiveThemeMode = effectiveThemeMode,
+                                    weather = weather,
                                     onSetLayout = onSetLayout,
                                     onSetThemeMode = onSetThemeMode,
                                     onSetAutoNightGlow = onSetAutoNightGlow,
@@ -254,6 +257,8 @@ fun SettingsScreen(
                         DisplayCard(
                             palette = palette,
                             settings = settings,
+                            effectiveThemeMode = effectiveThemeMode,
+                            weather = weather,
                             onSetLayout = onSetLayout,
                             onSetThemeMode = onSetThemeMode,
                             onSetAutoNightGlow = onSetAutoNightGlow,
@@ -480,10 +485,11 @@ private fun AlarmCard(
         palette = palette,
         title = "ALARM",
         trailing = {
-            LcdToggleSwitch(
-                palette = palette,
+            LcdSliderSwitch(
                 checked = alarm.enabled,
-                onCheckedChange = { onUpdateAlarm(alarm.copy(enabled = it)) }
+                onCheckedChange = { onUpdateAlarm(alarm.copy(enabled = it)) },
+                palette = palette,
+                compact = true
             )
         }
     ) {
@@ -557,6 +563,7 @@ private fun AlarmCard(
                 label = "Chime",
                 checked = alarm.chimeEnabled,
                 onCheckedChange = { onUpdateAlarm(alarm.copy(chimeEnabled = it)) },
+                compact = true,
                 modifier = Modifier.weight(1f)
             )
             LcdToggleRow(
@@ -564,6 +571,7 @@ private fun AlarmCard(
                 label = "Vibrate",
                 checked = alarm.vibrate,
                 onCheckedChange = { onUpdateAlarm(alarm.copy(vibrate = it)) },
+                compact = true,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -574,6 +582,8 @@ private fun AlarmCard(
 private fun DisplayCard(
     palette: LcdPalette,
     settings: ClockSettings,
+    effectiveThemeMode: ClockThemeMode,
+    weather: WeatherState,
     onSetLayout: (ClockLayout) -> Unit,
     onSetThemeMode: (ClockThemeMode) -> Unit,
     onSetAutoNightGlow: (Boolean) -> Unit,
@@ -581,6 +591,11 @@ private fun DisplayCard(
     onSetUse24HourFormat: (Boolean) -> Unit,
     onSetDimWhenUnplugged: (Boolean) -> Unit
 ) {
+    val sunriseTime = TimeOfDay(weather.sunriseMinuteOfDay / 60, weather.sunriseMinuteOfDay % 60)
+    val sunsetTime = TimeOfDay(weather.sunsetMinuteOfDay / 60, weather.sunsetMinuteOfDay % 60)
+    val sunriseLabel = formatTimeLabel(sunriseTime, settings.use24HourFormat)
+    val sunsetLabel = formatTimeLabel(sunsetTime, settings.use24HourFormat)
+
     LcdSectionCard(palette = palette, title = "DISPLAY") {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
@@ -590,14 +605,15 @@ private fun DisplayCard(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
-            LcdSegmentedControl(
+            LcdTwoOptionSlider(
+                selectedRight = settings.layout == ClockLayout.UNIFIED_LCD,
+                leftLabel = "SPLIT",
+                rightLabel = "UNIFIED",
+                onSelectRight = { isUnified ->
+                    onSetLayout(if (isUnified) ClockLayout.UNIFIED_LCD else ClockLayout.ADAPTIVE_SPLIT)
+                },
                 palette = palette,
-                options = listOf(
-                    ClockLayout.ADAPTIVE_SPLIT to "SPLIT VIEW",
-                    ClockLayout.UNIFIED_LCD to "UNIFIED LCD"
-                ),
-                selected = settings.layout,
-                onSelect = onSetLayout
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -609,20 +625,22 @@ private fun DisplayCard(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
-            LcdSegmentedControl(
+            LcdTwoOptionSlider(
+                selectedRight = effectiveThemeMode == ClockThemeMode.NIGHT_GLOW,
+                leftLabel = "DAY",
+                rightLabel = "NIGHT",
+                onSelectRight = { isNight ->
+                    onSetThemeMode(if (isNight) ClockThemeMode.NIGHT_GLOW else ClockThemeMode.DAY_LCD)
+                },
                 palette = palette,
-                options = listOf(
-                    ClockThemeMode.DAY_LCD to "DAY LCD",
-                    ClockThemeMode.NIGHT_GLOW to "NIGHT GLOW"
-                ),
-                selected = settings.themeMode,
-                onSelect = onSetThemeMode
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
         LcdToggleRow(
             palette = palette,
-            label = "Auto Night Glow at Bedtime",
+            label = "Auto Sunrise / Sunset",
+            subtitle = "Sunrise $sunriseLabel · Sunset $sunsetLabel",
             checked = settings.autoNightGlowAtBedtime,
             onCheckedChange = onSetAutoNightGlow
         )
@@ -635,40 +653,34 @@ private fun DisplayCard(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
-            LcdSegmentedControl(
+            LcdTwoOptionSlider(
+                selectedRight = settings.nightGlowTint == NightGlowTint.RETRO_GREEN,
+                leftLabel = "AMBER",
+                rightLabel = "GREEN",
+                onSelectRight = { isGreen ->
+                    onSetNightGlowTint(if (isGreen) NightGlowTint.RETRO_GREEN else NightGlowTint.WARM_AMBER)
+                },
                 palette = palette,
-                options = listOf(
-                    NightGlowTint.WARM_AMBER to "WARM AMBER",
-                    NightGlowTint.RETRO_GREEN to "RETRO GREEN"
-                ),
-                selected = settings.nightGlowTint,
-                onSelect = onSetNightGlowTint
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = "TIME FORMAT",
-                    color = palette.inkSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                LcdSegmentedControl(
-                    palette = palette,
-                    options = listOf(false to "12H", true to "24H"),
-                    selected = settings.use24HourFormat,
-                    onSelect = onSetUse24HourFormat
-                )
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = "CLOCK FORMAT",
+                color = palette.inkSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            LcdTwoOptionSlider(
+                selectedRight = settings.use24HourFormat,
+                leftLabel = "12H",
+                rightLabel = "24H",
+                onSelectRight = onSetUse24HourFormat,
+                palette = palette,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         LcdToggleRow(
@@ -902,11 +914,15 @@ private fun WeatherTempCard(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
-                LcdSegmentedControl(
+                LcdTwoOptionSlider(
+                    selectedRight = settings.tempUnit == TempUnit.FAHRENHEIT,
+                    leftLabel = "°C",
+                    rightLabel = "°F",
+                    onSelectRight = { isFahrenheit ->
+                        onSetTempUnit(if (isFahrenheit) TempUnit.FAHRENHEIT else TempUnit.CELSIUS)
+                    },
                     palette = palette,
-                    options = listOf(TempUnit.CELSIUS to "°C", TempUnit.FAHRENHEIT to "°F"),
-                    selected = settings.tempUnit,
-                    onSelect = onSetTempUnit
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -1494,61 +1510,50 @@ private fun LcdToggleRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    compact: Boolean = false
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .clickable { onCheckedChange(!checked) }
             .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = label,
-            color = palette.inkPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp)
-        )
-        LcdToggleSwitch(
-            palette = palette,
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
-    }
-}
-
-@Composable
-private fun LcdToggleSwitch(
-    palette: LcdPalette,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .width(44.dp)
-            .height(24.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (checked) palette.inkPrimary else palette.background)
-            .border(
-                width = 1.5.dp,
-                color = if (checked) palette.inkPrimary else palette.borderStroke,
-                shape = RoundedCornerShape(12.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onCheckedChange(!checked) }
+                .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                color = palette.inkPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            .clickable { onCheckedChange(!checked) }
-            .padding(3.dp),
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(if (checked) palette.background else palette.inkSecondary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = palette.inkSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        LcdSliderSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            palette = palette,
+            compact = compact
         )
     }
 }

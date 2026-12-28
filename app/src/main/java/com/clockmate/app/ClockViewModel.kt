@@ -139,10 +139,18 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     private val _mechanicPreview = MutableStateFlow<MechanicPreviewSession?>(null)
 
     /**
-     * When [ClockSettings.autoNightGlowAtBedtime] is enabled, a manual Day/Night tap overrides
-     * the auto theme for the active [DailyPhase] until the phase changes naturally.
+     * Tracks the most recently observed sunrise/sunset daylight state so crossing
+     * sunrise or sunset automatically clears any manual Day/Night override.
      */
-    private val _manualThemeOverride = MutableStateFlow<Pair<DailyPhase, ClockThemeMode>?>(null)
+    @Volatile
+    private var lastAutoDaylight: Boolean? = null
+
+    /**
+     * When [ClockSettings.autoNightGlowAtBedtime] (Auto Day/Night at Sunrise & Sunset) is enabled,
+     * a manual Day/Night slide overrides the auto theme until the next sunrise/sunset transition.
+     * Stores `(daylightAtOverride, manuallySelectedTheme)`.
+     */
+    private val _manualThemeOverride = MutableStateFlow<Pair<Boolean, ClockThemeMode>?>(null)
 
     private var citySearchJob: Job? = null
     private var weatherFetchJob: Job? = null
@@ -228,8 +236,11 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             isAlarmSnoozed = currentAlarm.isSnoozed
         )
 
-        val currentPhase = buddyState.phase
-        val resolvedTheme = resolveEffectiveTheme(currentSettings, currentPhase)
+        val baseWeather = weather.value
+        val minuteOfDay = effectiveTime.hour * 60 + effectiveTime.minute
+        val isDaylightNow = baseWeather.isDaylightAt(minuteOfDay)
+
+        val resolvedTheme = resolveEffectiveTheme(currentSettings, isDaylightNow)
         val effectiveSettings = if (resolvedTheme != currentSettings.themeMode) {
             currentSettings.copy(themeMode = resolvedTheme)
         } else {
@@ -263,10 +274,8 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
             previewToTime = previewTo
         )
 
-        val baseWeather = weather.value
         val effectiveWeather = if (isSimulated) {
-            val simDaylight = effectiveTime.hour in 6..17
-            baseWeather.copy(isDaylight = simDaylight)
+            baseWeather.copy(isDaylight = isDaylightNow)
         } else {
             baseWeather
         }
@@ -285,20 +294,35 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resolveEffectiveTheme(
         currentSettings: ClockSettings,
-        phase: DailyPhase
+        isDaylightNow: Boolean
     ): ClockThemeMode {
+        val prevAutoDaylight = lastAutoDaylight
+        lastAutoDaylight = isDaylightNow
+        if (prevAutoDaylight != null && prevAutoDaylight != isDaylightNow) {
+            _manualThemeOverride.value = null
+        }
+
         if (!currentSettings.autoNightGlowAtBedtime) {
             return currentSettings.themeMode
         }
         val override = _manualThemeOverride.value
-        if (override != null && override.first == phase) {
+        if (override != null && override.first == isDaylightNow) {
             return override.second
         }
-        return if (phase == DailyPhase.SLEEPING) {
-            ClockThemeMode.NIGHT_GLOW
-        } else {
+        return if (isDaylightNow) {
             ClockThemeMode.DAY_LCD
+        } else {
+            ClockThemeMode.NIGHT_GLOW
         }
+    }
+
+    private fun currentDaylightNow(): Boolean {
+        lastAutoDaylight?.let { return it }
+        val minuteOfDay = _simulatedMinuteOfDay.value ?: run {
+            val now = LocalDateTime.now()
+            now.hour * 60 + now.minute
+        }
+        return weather.value.isDaylightAt(minuteOfDay)
     }
 
     fun triggerMechanicPreview(multiDigit: Boolean = false) {
@@ -361,16 +385,18 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun toggleTheme(currentPhase: DailyPhase) {
         val currentSettings = settings.value
-        val activeTheme = resolveEffectiveTheme(currentSettings, currentPhase)
+        val isDaylightNow = currentDaylightNow()
+        val activeTheme = resolveEffectiveTheme(currentSettings, isDaylightNow)
         val nextTheme = if (activeTheme == ClockThemeMode.DAY_LCD) {
             ClockThemeMode.NIGHT_GLOW
         } else {
             ClockThemeMode.DAY_LCD
         }
         if (currentSettings.autoNightGlowAtBedtime) {
-            _manualThemeOverride.value = currentPhase to nextTheme
+            _manualThemeOverride.value = isDaylightNow to nextTheme
         } else {
             _manualThemeOverride.value = null
         }
@@ -379,9 +405,11 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun setThemeMode(mode: ClockThemeMode, currentPhase: DailyPhase? = null) {
-        if (settings.value.autoNightGlowAtBedtime && currentPhase != null) {
-            _manualThemeOverride.value = currentPhase to mode
+        val isDaylightNow = currentDaylightNow()
+        if (settings.value.autoNightGlowAtBedtime) {
+            _manualThemeOverride.value = isDaylightNow to mode
         } else {
             _manualThemeOverride.value = null
         }
@@ -391,11 +419,20 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoNightGlowAtBedtime(enabled: Boolean) {
-        if (enabled) {
-            _manualThemeOverride.value = null
-        }
+        val currentSettings = settings.value
+        val currentEffectiveTheme = resolveEffectiveTheme(currentSettings, currentDaylightNow())
+        _manualThemeOverride.value = null
         viewModelScope.launch {
-            repository.updateSettings { it.copy(autoNightGlowAtBedtime = enabled) }
+            repository.updateSettings {
+                if (enabled) {
+                    it.copy(autoNightGlowAtBedtime = true)
+                } else {
+                    it.copy(
+                        autoNightGlowAtBedtime = false,
+                        themeMode = currentEffectiveTheme
+                    )
+                }
+            }
         }
     }
 

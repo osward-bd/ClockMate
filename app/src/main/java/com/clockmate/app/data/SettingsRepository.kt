@@ -75,6 +75,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.WEATHER_CACHED_IS_DAYLIGHT] = weather.isDaylight
             prefs[Keys.WEATHER_CACHED_UPDATED_MS] = weather.lastUpdatedEpochMs
             prefs[Keys.WEATHER_CACHED_IS_MANUAL] = weather.isManualFallback
+            prefs[Keys.WEATHER_CACHED_SUNRISE_MIN] = weather.sunriseMinuteOfDay.coerceIn(0, 1439)
+            prefs[Keys.WEATHER_CACHED_SUNSET_MIN] = weather.sunsetMinuteOfDay.coerceIn(0, 1439)
         }
     }
 
@@ -248,7 +250,11 @@ class SettingsRepository(private val context: Context) {
             isDaylight = prefs[Keys.WEATHER_CACHED_IS_DAYLIGHT] ?: defaults.isDaylight,
             lastUpdatedEpochMs = prefs[Keys.WEATHER_CACHED_UPDATED_MS]
                 ?: defaults.lastUpdatedEpochMs,
-            isManualFallback = prefs[Keys.WEATHER_CACHED_IS_MANUAL] ?: (prefs[Keys.WEATHER_CACHED_UPDATED_MS] == null)
+            isManualFallback = prefs[Keys.WEATHER_CACHED_IS_MANUAL] ?: (prefs[Keys.WEATHER_CACHED_UPDATED_MS] == null),
+            sunriseMinuteOfDay = (prefs[Keys.WEATHER_CACHED_SUNRISE_MIN]
+                ?: defaults.sunriseMinuteOfDay).coerceIn(0, 1439),
+            sunsetMinuteOfDay = (prefs[Keys.WEATHER_CACHED_SUNSET_MIN]
+                ?: defaults.sunsetMinuteOfDay).coerceIn(0, 1439)
         )
     }
 
@@ -315,5 +321,7 @@ class SettingsRepository(private val context: Context) {
         val WEATHER_CACHED_IS_DAYLIGHT = booleanPreferencesKey("weather_cached_is_daylight")
         val WEATHER_CACHED_UPDATED_MS = longPreferencesKey("weather_cached_updated_ms")
         val WEATHER_CACHED_IS_MANUAL = booleanPreferencesKey("weather_cached_is_manual")
+        val WEATHER_CACHED_SUNRISE_MIN = intPreferencesKey("weather_cached_sunrise_min")
+        val WEATHER_CACHED_SUNSET_MIN = intPreferencesKey("weather_cached_sunset_min")
     }
 }
