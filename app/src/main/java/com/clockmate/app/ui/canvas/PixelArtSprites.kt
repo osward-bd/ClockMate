@@ -12,6 +12,7 @@ import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.WeatherCondition
 import com.clockmate.app.model.WeatherState
 import com.clockmate.app.ui.theme.LcdPalette
+import com.clockmate.app.ui.theme.decorPalette
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
@@ -888,40 +889,45 @@ private val ADV_CHASSIS_HEADLIGHT_OFF: Array<String> = Array(ADV_CHASSIS_HEADLIG
     }
 }
 
-// 36w x 23h Helmeted Adventure Rider aligned directly onto ADV_CHASSIS at oy - 6u!
-// Row 0 of rider == y=-6 of scooter; Row 11 of rider == y=5 (exact handlebar grip x=21..23!).
-// Row 15 of rider == y=9 (lower stepped rider seat x=12..19!); Row 20..21 == y=14..15 (floorboard!).
+// 36w x 26h Full-Scale Recognizable Buddy riding Honda ADV 160 (aligned at oy + (bobU - 9) * u)!
+// Clear-Visor Adventure Helmet preserves Buddy's exact full-scale head, hair fringe peeking at brow,
+// bright '1' face, iconic '40'/'44' eye + glint, nose profile & calm smile!
+// Row 0 == y=-9; Row 9..16 == y=0..7 (upright collared jacket + arm gripping handlebar at x=22..24, y=5..6!);
+// Row 17..18 == y=8..9 (hips squarely on lower stepped rider seat!); Row 24..25 == y=15..16 (boots on floorboard!).
 private val ADV_RIDER_FRAME_A: Array<String> = arrayOf(
-    ".................44444..............",
-    "................432221444...........",
-    "...............4332220014...........",
-    "...............4332220114...........",
-    "................43332224............",
-    ".................444444.............",
-    "...........433..43221124............",
-    "..........4224.432221124............",
-    "..............43223222144...........",
-    "..............432232222244..........",
-    ".............43222322224244.........",
-    ".............4332232224.4444........",
-    ".............433222224...44.........",
-    ".............44444444...............",
-    "..............432222244.............",
-    "..............4332222224............",
-    "...............444332224............",
+    "..............4444444...............",
+    ".............432001244444...........",
+    "............433222234401............",
+    "............43344111114.............",
+    "............43341114014.............",
+    "............43411114414.............",
+    "............4341111114..............",
+    ".............441111314..............",
+    "..............4444444...............",
+    ".........433..44000044..............",
+    "........4224.432200214..............",
+    "............4322221114..............",
+    "............43222422144.............",
+    "............432224222244............",
+    "............43222242222444..........",
+    "............43322224444414..........",
+    ".............44441444...............",
+    ".............433222244..............",
+    ".............4332222224.............",
+    "..............4443222224............",
+    "..................432224............",
     "...................43224............",
     "...................43224............",
     "...................43224............",
     "...................444444...........",
-    "...................434414...........",
-    "...................................."
+    "...................441444..........."
 )
 
-// Frame B: subtle 2-frame fluttering collar/scarf behind neck (rows 6..7)
+// Frame B: subtle 2-frame fluttering collar/scarf behind neck (rows 9..10)
 private val ADV_RIDER_FRAME_B: Array<String> = Array(ADV_RIDER_FRAME_A.size) { idx ->
     when (idx) {
-        6 -> "..........4224..43221124............"
-        7 -> "...........433.432221124............"
+        9 -> "........4224..44000044.............."
+        10 -> ".........433.432200214.............."
         else -> ADV_RIDER_FRAME_A[idx]
     }
 }
@@ -1030,12 +1036,12 @@ fun DrawScope.drawHondaAdv160(
         flipX = flipX
     )
 
-    // 6. Optional Helmeted Rider locked strictly to seat, floorboard & handlebar grip (same bobU!)
+    // 6. Optional Full-Scale Recognizable Buddy in Clear-Visor Adventure Helmet (locked to bobU!)
     if (withRider) {
         val riderBmp = if (sin(animTimeSec * 16f) > 0f) ADV_RIDER_FRAME_A else ADV_RIDER_FRAME_B
         drawToneBitmap(
             ox = ox,
-            oy = oy + (bobU - 6) * u,
+            oy = oy + (bobU - 9) * u,
             rows = riderBmp,
             u = u,
             palette = palette,
@@ -1105,14 +1111,14 @@ private val BUDDY_HEAD_YAWN: Array<String> = arrayOf(
 
 private val BUDDY_HEAD_HELMET: Array<String> = arrayOf(
     "....4444444.....",
-    "...43221112444..",
-    "..433222224444..",
-    "..433222240014..",
-    "..433222240114..",
-    "..433322241124..",
-    "...4333324444...",
-    "....44444444....",
-    ".....444444....."
+    "...432001244444.",
+    "..433222234401..",
+    "..43344111114...",
+    "..43341114014...",
+    "..43411114414...",
+    "..4341111114....",
+    "...441111314....",
+    "....4444444....."
 )
 
 // 16w x 9h Torso (rows y=9..17)
@@ -1167,90 +1173,129 @@ private val BUDDY_LEGS_STAND_PAJAMA: Array<String> = arrayOf(
     "....424.42124..."
 )
 
-// 6-Frame Anatomical Walk Cycle Legs (18w x 10h, drawn at ox - 1u, oy + 18u; bottom row = y=27)
-// Distinct heel-strike, weight-accept down, lifted passing knee (+2u clear!), push-off up, opposite contact/passing!
-private val BUDDY_WALK_LEGS_6F: Array<Array<String>> = arrayOf(
-    // F0: Right Contact (near leg forward heel-planted, far shaded leg toe-off behind)
+// 8-Frame Fluid Anatomical Walk Cycle Legs (18w x 11h, drawn at ox - 1u, oy + 17u; row 0 = pelvis bridge y=17,
+// row 10 = floor y=27) — unbroken thigh, knee, shin, and shoe pixels on every frame with zero waist gap!
+private val BUDDY_WALK_LEGS_8F: Array<Array<String>> = arrayOf(
+    // F0: Right heel strike forward (+4u), left toe-off behind (-4u), yBob = 0
     arrayOf(
         ".....43344224.....",
+        ".....43344214.....",
         "....4334..4214....",
-        "....4334...4214...",
+        "....4334..4214....",
         "...4334....4214...",
-        "...4334.....4214..",
+        "...4334....4214...",
         "..4334......4224..",
         "..4334......4224..",
-        "..4444......44444.",
-        "..434.......44144.",
-        "...44.......4444.."
+        "..4444......4444..",
+        "..4344......44144.",
+        "...444......4444.."
     ),
-    // F1: Down / Weight Accept (near knee flexed under front, far foot lifting 2u clear behind)
+    // F1: Right down / weight-accept (+2u flat), left foot lifting (-3u, 1u clear), yBob = -1 (down +1 grid row)
     arrayOf(
         ".....43344224.....",
+        ".....43344214.....",
         "....4334.4214.....",
-        "...4334..4214.....",
+        "....4334..4214....",
         "...4334...4214....",
-        "..4334....4214....",
+        "...4334...4214....",
         "..4334....4224....",
         "..4444....4224....",
-        "..434.....4224....",
-        "..........44444...",
+        "..4334....4224....",
+        "..444.....44444...",
         "..........44144..."
     ),
-    // F2: Passing (near leg vertical stance under hip, far knee bent forward & lifted 2u clear!)
+    // F2: Right midstance (0u straight), left knee passing high (0..+1u, 2u clear), yBob = 0
     arrayOf(
+        ".....43344224.....",
         "......4334224.....",
-        "......42144334....",
-        "......4214.4334...",
-        "......4214.4334...",
-        "......4214.4334...",
-        "......4214.4444...",
-        "......4224.434....",
-        "......4224........",
-        "......44444.......",
-        "......44144......."
+        ".......4214334....",
+        ".......42144334...",
+        ".......4214.4334..",
+        ".......42144334...",
+        ".......42244334...",
+        ".......42244444...",
+        ".......4224.434...",
+        ".......44444......",
+        ".......44144......"
     ),
-    // F3: Up / Push-Off (near stance extending back, far leg reaching forward 1..2u off floor)
+    // F3: Right push-off (-2u), left shin extending forward (+3u, 1u clear), yBob = +1 (up -1 grid row)
     arrayOf(
         ".....42244334.....",
+        ".....42144334.....",
         ".....4214.4334....",
-        "....4214...4334...",
-        "....4214....4334..",
-        "...4214.....4334..",
-        "...4224.....4334..",
-        "...4224.....44444.",
-        "...4444.....43344.",
-        "...4414...........",
-        "....444..........."
-    ),
-    // F4: Left Contact (far shaded leg forward heel-planted, near leg toe-off behind)
-    arrayOf(
-        ".....42244334.....",
         "....4214..4334....",
         "....4214...4334...",
-        "...4214....4334...",
-        "...4214.....4334..",
-        "..4224......4334..",
-        "..4224......4334..",
-        "..4444......44444.",
-        "..4414......43344.",
-        "...44.......4444.."
+        "....4224...4334...",
+        "...4224.....4334..",
+        "...4224.....4334..",
+        "...4444.....44444.",
+        "...4414.....43344.",
+        "....444..........."
     ),
-    // F5: Left Down / Passing (far shaded leg stance, near knee bent & lifted 2u clear!)
+    // F4: Left heel strike forward (+4u, depth-shaded tone3), right toe-off behind (-4u), yBob = 0
     arrayOf(
-        "......4334224.....",
-        "......43344214....",
-        "......4334.4214...",
-        "......4334.4214...",
-        "......4334.4214...",
-        "......4334.4444...",
-        "......4334.4414...",
-        "......4334........",
-        "......44444.......",
-        "......43344......."
+        ".....42244334.....",
+        ".....42144334.....",
+        "....4214..4334....",
+        "....4214..4334....",
+        "...4214....4334...",
+        "...4214....4334...",
+        "..4224......4334..",
+        "..4224......4334..",
+        "..4444......4444..",
+        "..4414......43344.",
+        "...444......4444.."
+    ),
+    // F5: Left down / weight-accept (+2u flat), right foot lifting (-3u, 1u clear), yBob = -1 (down +1 grid row)
+    arrayOf(
+        ".....42244334.....",
+        ".....42144334.....",
+        "....4214.4334.....",
+        "....4214..4334....",
+        "...4214...4334....",
+        "...4214...4334....",
+        "..4224....4334....",
+        "..4444....4334....",
+        "..4414....4334....",
+        "..444.....44444...",
+        "..........43344..."
+    ),
+    // F6: Left midstance (0u straight), right knee passing high (0..+1u, 2u clear), yBob = 0
+    arrayOf(
+        ".....42244334.....",
+        "......4224334.....",
+        ".......4334214....",
+        ".......43344214...",
+        ".......4334.4214..",
+        ".......43344214...",
+        ".......43344224...",
+        ".......43344444...",
+        ".......4334.4414..",
+        ".......44444......",
+        ".......43344......"
+    ),
+    // F7: Left push-off (-2u), right shin extending forward (+3u, 1u clear), yBob = +1 (up -1 grid row)
+    arrayOf(
+        ".....43344224.....",
+        ".....43344214.....",
+        ".....4334.4214....",
+        "....4334..4214....",
+        "....4334...4214...",
+        "....4334...4214...",
+        "...4334.....4224..",
+        "...4334.....4224..",
+        "...4444.....44444.",
+        "...4334.....44144.",
+        "....444..........."
     )
 )
 
 // Vertical body bob in downward grid pixels (0 = neutral, +1 = -1u dip, -1 = +1u peak)
+private val WALK_BOB_8F = intArrayOf(0, 1, 0, -1, 0, 1, 0, -1)
+private val WALK_FAR_ARM_DX_8F = intArrayOf(3, 3, 1, -1, -3, -3, -1, 1)
+private val WALK_NEAR_ARM_DX_8F = intArrayOf(-3, -3, -1, 1, 3, 3, 1, -1)
+
+// Retained for 6-frame Clock Mechanic walk bob
 private val WALK_BOB_6F = intArrayOf(0, 1, 0, -1, 0, 1)
 
 // Seated Lower Body (16w x 12h drawn at ox, oy + 16u -> hip underside at y=19 == floorY - 9u!)
@@ -1339,10 +1384,11 @@ fun DrawScope.drawBuddySprite(
 ) {
     if (u <= 0f) return
     val act = state.activity
-    // Sleeping / snoozed buddy is drawn integrated with the bed via drawSleepingBuddyInBed;
+    // Sleeping / snoozed / climbing-into-bed buddy is drawn integrated with the bed via drawSleepingBuddyInBed;
     // riding buddy is drawn integrated on the scooter via drawHondaAdv160(withRider = true).
     if (act == BuddyActivity.SLEEPING_IN_BED ||
         act == BuddyActivity.SNOOZED_UNDER_BLANKET ||
+        act == BuddyActivity.CLIMBING_INTO_BED ||
         act == BuddyActivity.RIDING_ADV160_TO_WORK ||
         act == BuddyActivity.RIDING_ADV160_HOME
     ) {
@@ -1369,18 +1415,19 @@ fun DrawScope.drawBuddySprite(
     val isBedWakeSeat = !state.isMoving && act == BuddyActivity.WAKING_UP_STRETCH
     val isCouchSeat = !state.isMoving && (
         act == BuddyActivity.READING_ON_COUCH ||
-            act == BuddyActivity.WATCHING_TV_GAMING
+            act == BuddyActivity.WATCHING_TV_GAMING ||
+            act == BuddyActivity.EATING_DINNER
         )
     val isSeated = isDeskSeat || isBreakSeat || isBedWakeSeat || isCouchSeat
 
     val walkFrame = if (state.isMoving) {
-        (floor(state.walkCyclePhase * 6f).toInt() % 6 + 6) % 6
+        ((floor(state.walkCyclePhase * 8f).toInt() % 8) + 8) % 8
     } else {
         0
     }
 
     val breatheY = when {
-        state.isMoving -> WALK_BOB_6F[walkFrame]
+        state.isMoving -> WALK_BOB_8F[walkFrame]
         isCouchSeat -> 2 // 1u lower seat (8u) + cozy lean
         isSeated -> 1    // ergonomic seated height (hip flush on 9u)
         else -> if (sin(state.animTimeSec * 2.2f) > 0.72f) -1 else 0
@@ -1392,16 +1439,16 @@ fun DrawScope.drawBuddySprite(
         else -> 0
     }
 
-    // Resolve bitmaps & anchored coordinates up front so we can stamp a seamless unified 1u outer
-    // halo around the entire character silhouette with zero internal neck/waist seams!
+    // Resolve bitmaps & anchored coordinates up front so we can stamp a seamless unified 1u soft
+    // background-fade halo around the entire character silhouette with zero stark white sticker rim!
     val legsOx: Float
     val legsOy: Float
     val legsBmp: Array<String>
     when {
         state.isMoving -> {
             legsOx = ox - u
-            legsOy = oy + 18 * u
-            legsBmp = BUDDY_WALK_LEGS_6F[walkFrame]
+            legsOy = oy + 17 * u
+            legsBmp = BUDDY_WALK_LEGS_8F[walkFrame]
         }
         isCouchSeat -> {
             legsOx = ox
@@ -1435,21 +1482,22 @@ fun DrawScope.drawBuddySprite(
     val headY = torsoY - 9
     val headOy = oy + headY * u
 
-    val haloColor = palette.tone0
+    // Soft translucent room-wall veil: 100% invisible on empty wall, gently fades ONLY touched furniture pixels!
+    val haloColor = palette.wallTint.copy(alpha = 0.64f)
     fun pxHalo(gx: Int, gy: Int, gw: Int, gh: Int) {
         px(gx - 1, gy, gw + 2, gh, haloColor)
         px(gx, gy - 1, gw, gh + 2, haloColor)
     }
 
-    // --- 0. UNIFIED 1u CONTRASTING SILHOUETTE HALO (figure-ground separation over room furniture) ---
+    // --- 0. SOFT BACKGROUND-FADE 1u SILHOUETTE HALO ---
     if (state.isMoving) {
-        val farArmDx = when (walkFrame) {
-            0 -> 3; 1 -> 4; 2 -> 0; 3 -> -2; 4 -> -3; else -> -1
-        }
+        val farArmDx = WALK_FAR_ARM_DX_8F[walkFrame]
         pxHalo(6 + farArmDx, 10 + breatheY, 2, 5)
     } else if (!isSeated &&
         act != BuddyActivity.STRETCHING_AT_WORK &&
-        act != BuddyActivity.CHANGING_CLOTHES
+        act != BuddyActivity.CHANGING_CLOTHES &&
+        act != BuddyActivity.MOUNTING_ADV160_HOME &&
+        act != BuddyActivity.MOUNTING_ADV160_OFFICE
     ) {
         pxHalo(3, 10 + breatheY, 2, 6)
     }
@@ -1483,20 +1531,15 @@ fun DrawScope.drawBuddySprite(
 
     // --- 1. FAR ARM (behind torso, shaded tone3) ---
     if (state.isMoving) {
-        // Contralateral opposing arm swing (opposite of near leg!)
-        val farArmDx = when (walkFrame) {
-            0 -> 3   // Right contact -> far arm forward
-            1 -> 4
-            2 -> 0
-            3 -> -2
-            4 -> -3  // Left contact -> far arm back
-            else -> -1
-        }
+        // Smooth 8-frame contralateral opposing arm swing (opposite of near leg!)
+        val farArmDx = WALK_FAR_ARM_DX_8F[walkFrame]
         px(6 + farArmDx, 10 + breatheY, 2, 5, palette.tone4)
         px(7 + farArmDx, 11 + breatheY, 1, 3, palette.tone3)
     } else if (!isSeated &&
         act != BuddyActivity.STRETCHING_AT_WORK &&
-        act != BuddyActivity.CHANGING_CLOTHES
+        act != BuddyActivity.CHANGING_CLOTHES &&
+        act != BuddyActivity.MOUNTING_ADV160_HOME &&
+        act != BuddyActivity.MOUNTING_ADV160_OFFICE
     ) {
         px(3, 10 + breatheY, 2, 6, palette.tone4)
         px(3, 11 + breatheY, 1, 4, palette.tone3)
@@ -1522,7 +1565,7 @@ fun DrawScope.drawBuddySprite(
         flipX = flipX
     )
 
-    // --- 4. HEAD (Blinking eyes, yawn, or adventure helmet) ---
+    // --- 4. HEAD (Blinking eyes, yawn, or clear-visor adventure helmet) ---
     drawToneBitmap(
         ox = torsoOx,
         oy = headOy,
@@ -1536,20 +1579,13 @@ fun DrawScope.drawBuddySprite(
     val sleeveTone = if (state.wearingPajamas) palette.tone0 else palette.tone2
     when {
         state.isMoving -> {
-            // Contralateral near arm swing (forward on Left contact F4, back on Right contact F0!)
-            val nearArmDx = when (walkFrame) {
-                0 -> -2
-                1 -> -3
-                2 -> 0
-                3 -> 2
-                4 -> 3
-                else -> 1
-            }
+            // Smooth 8-frame contralateral near arm swing (opposing right/left stride!)
+            val nearArmDx = WALK_NEAR_ARM_DX_8F[walkFrame]
             if (state.holdingCoffee) {
                 // Steady arm holding steaming coffee mug while walking
                 px(7, 11 + breatheY, 4, 2, palette.tone4)
                 px(8, 11 + breatheY, 2, 1, sleeveTone)
-                drawMugWithSteam(ox, oy, gridW, 11, 9 + breatheY, u, flipX, state.animTimeSec, palette)
+                drawMugWithSteam(ox, oy, gridW, 11, 9 + breatheY, u, flipX, state.animTimeSec, palette, haloColor)
             } else {
                 px(7 + nearArmDx, 10 + breatheY, 2, 6, palette.tone4)
                 px(7 + nearArmDx, 11 + breatheY, 1, 4, sleeveTone)
@@ -1587,6 +1623,19 @@ fun DrawScope.drawBuddySprite(
             px(15, handY - 1, 1, 2, palette.tone4)
         }
 
+        act == BuddyActivity.EATING_DINNER -> {
+            // Seated comfortably on living sofa facing coffee table, lifting fork from steaming dinner plate to mouth
+            val liftPhase = sin(state.animTimeSec * 2.9f).coerceIn(0f, 1f)
+            val liftU = (liftPhase * 5f).roundToInt()
+            val handY = 14 - liftU
+            px(7 + torsoShiftX, 11 + breatheY, 2, 4, palette.tone4)
+            px(8 + torsoShiftX, handY, 6, 2, palette.tone4)
+            px(9 + torsoShiftX, handY, 4, 1, sleeveTone)
+            // Pixel fork & warm dinner bite
+            px(13 + torsoShiftX, handY, 3, 1, palette.tone3)
+            px(15 + torsoShiftX, handY - 1, 1, 2, palette.tone4)
+        }
+
         act == BuddyActivity.BREAK_READING || act == BuddyActivity.READING_ON_COUCH -> {
             // Holding detailed open pixel book at comfortable reading height (13u..17u)
             val bookY = if (isCouchSeat) 12 else 11
@@ -1595,7 +1644,15 @@ fun DrawScope.drawBuddySprite(
             px(9 + torsoShiftX, bookY + 2, 3, 1, sleeveTone)
             val bookGx = 12 + torsoShiftX
             val drawBookX = if (flipX) gridW - bookGx - 5 else bookGx
-            drawToneBitmapWithHalo(ox + drawBookX * u, oy + bookY * u, OPEN_BOOK_5X5, u, palette, flipX = flipX)
+            drawToneBitmapWithHalo(
+                ox = ox + drawBookX * u,
+                oy = oy + bookY * u,
+                rows = OPEN_BOOK_5X5,
+                u = u,
+                palette = palette,
+                flipX = flipX,
+                haloColor = haloColor
+            )
             // Subtle page shimmer
             if ((state.animTimeSec * 1.4f).toInt() % 3 == 0) {
                 px(bookGx + 1, bookY + 1, 1, 1, palette.tone2)
@@ -1650,7 +1707,7 @@ fun DrawScope.drawBuddySprite(
             px(7, 10 + breatheY, 2, 4, palette.tone4)
             px(8, handY, 5, 2, palette.tone4)
             px(9, handY, 3, 1, sleeveTone)
-            drawMugWithSteam(ox, oy, gridW, 12, handY - 2, u, flipX, state.animTimeSec, palette)
+            drawMugWithSteam(ox, oy, gridW, 12, handY - 2, u, flipX, state.animTimeSec, palette, haloColor)
         }
 
         act == BuddyActivity.COOKING_DINNER -> {
@@ -1674,7 +1731,15 @@ fun DrawScope.drawBuddySprite(
             val canGx = 10
             val canGy = 10
             val drawCanX = if (flipX) gridW - canGx - 8 else canGx
-            drawToneBitmapWithHalo(ox + drawCanX * u, oy + canGy * u, WATERING_CAN_8X6, u, palette, flipX = flipX)
+            drawToneBitmapWithHalo(
+                ox = ox + drawCanX * u,
+                oy = oy + canGy * u,
+                rows = WATERING_CAN_8X6,
+                u = u,
+                palette = palette,
+                flipX = flipX,
+                haloColor = haloColor
+            )
 
             // Animated water droplets falling straight from spout tip (gx=17, gy=11) onto plant canopy (gy=14..21)!
             for (d in 0..3) {
@@ -1709,6 +1774,50 @@ fun DrawScope.drawBuddySprite(
                 if (((state.animTimeSec * 10f).toInt() and 1) == 0) {
                     px(handGx + 2, handGy - 1, 1, 1, palette.lampGlow)
                 }
+            }
+        }
+
+        act == BuddyActivity.TURNING_OFF_LAMP -> {
+            // Standing at BED_X facing left toward nightstand lamp: arm reaches cleanly to switch/pull-cord
+            val reachArc = sin(state.activityProgress.coerceIn(0f, 1f) * PI.toFloat()).coerceIn(0f, 1f)
+            val reachDx = (reachArc * 5f).roundToInt()
+            val handY = 12 + breatheY - (reachArc * 1.5f).roundToInt()
+            px(7, 10 + breatheY, 2, 4, palette.tone4)
+            px(8, handY, 3 + reachDx, 2, palette.tone4)
+            px(9, handY, (1 + reachDx).coerceAtLeast(1), 1, sleeveTone)
+            px(10 + reachDx, handY, 2, 2, palette.tone1)
+            // Crisp click sparkle right as the bedside lamp toggles OFF (~0.50..0.64)
+            if (state.activityProgress in 0.48f..0.64f) {
+                px(12 + reachDx, handY - 1, 1, 1, palette.lampGlow)
+                px(11 + reachDx, handY + 2, 1, 1, palette.tone4)
+            }
+        }
+
+        act == BuddyActivity.MOUNTING_ADV160_HOME || act == BuddyActivity.MOUNTING_ADV160_OFFICE -> {
+            // Putting on / buckling clear-visor adventure helmet before mounting the ADV 160!
+            val fitPhase = (state.activityProgress / 0.45f).coerceIn(0f, 1f)
+            val liftU = (sin(fitPhase * PI.toFloat()) * 6f).roundToInt()
+            val handY = (11 - liftU).coerceIn(4, 12)
+            // Both hands raising to lower & adjust clear-visor helmet onto head
+            px(3, handY, 2, 11 - handY + 3, palette.tone4)
+            px(3, handY + 1, 1, (10 - handY).coerceAtLeast(1), palette.tone3)
+            px(3, handY, 2, 1, palette.tone1)
+            px(11, handY, 2, 11 - handY + 3, palette.tone4)
+            px(11, handY + 1, 1, (10 - handY).coerceAtLeast(1), sleeveTone)
+            px(11, handY, 2, 1, palette.tone1)
+        }
+
+        act == BuddyActivity.PARKING_ADV160 || act == BuddyActivity.ARRIVING_OFFICE_PARK -> {
+            // Dismounted beside parked ADV 160, relaxing arm / tucking clear-visor helmet under arm
+            px(7, 10 + breatheY, 2, 5, palette.tone4)
+            px(7, 11 + breatheY, 1, 3, sleeveTone)
+            px(8, 14 + breatheY, 3, 2, palette.tone4)
+            px(9, 14 + breatheY, 1, 1, palette.tone1)
+            if (!state.wearingHelmet) {
+                // Helmet tucked neatly under arm after taking it off
+                px(10, 12 + breatheY, 4, 4, palette.tone4)
+                px(11, 13 + breatheY, 2, 2, palette.tone2)
+                px(12, 13 + breatheY, 1, 1, palette.tone0)
             }
         }
 
@@ -1786,13 +1895,29 @@ fun DrawScope.drawBuddySprite(
             px(9, 12 + breatheY + reach, 2, 1, sleeveTone)
         }
 
+        act == BuddyActivity.LEAVING_HOME_TO_BIKE ||
+            act == BuddyActivity.ENTERING_OFFICE_DOOR ||
+            act == BuddyActivity.LEAVING_OFFICE_TO_BIKE ||
+            act == BuddyActivity.ENTERING_HOME_DOOR ||
+            act == BuddyActivity.WALKING_TO_DESK ||
+            act == BuddyActivity.WALKING_TO_COFFEE ||
+            act == BuddyActivity.GETTING_INTO_BED -> {
+            // Stationary arrival/departure beat at doorway or waypoint
+            px(7, 10 + breatheY, 2, 6, palette.tone4)
+            px(7, 11 + breatheY, 1, 4, sleeveTone)
+            px(7, 15 + breatheY, 2, 1, palette.tone1)
+            if (state.holdingCoffee) {
+                drawMugWithSteam(ox, oy, gridW, 10, 12 + breatheY, u, flipX, state.animTimeSec, palette, haloColor)
+            }
+        }
+
         else -> {
             // Natural relaxed standing idle arm
             px(7, 10 + breatheY, 2, 6, palette.tone4)
             px(7, 11 + breatheY, 1, 4, sleeveTone)
             px(7, 15 + breatheY, 2, 1, palette.tone1)
             if (state.holdingCoffee) {
-                drawMugWithSteam(ox, oy, gridW, 10, 12 + breatheY, u, flipX, state.animTimeSec, palette)
+                drawMugWithSteam(ox, oy, gridW, 10, 12 + breatheY, u, flipX, state.animTimeSec, palette, haloColor)
             }
         }
     }
@@ -1807,10 +1932,19 @@ private fun DrawScope.drawMugWithSteam(
     u: Float,
     flipX: Boolean,
     animTimeSec: Float,
-    palette: LcdPalette
+    palette: LcdPalette,
+    haloColor: Color = palette.wallTint.copy(alpha = 0.64f)
 ) {
     val drawX = if (flipX) gridW - gx - 5 else gx
-    drawToneBitmapWithHalo(ox + drawX * u, oy + gy * u, COFFEE_MUG_5X4, u, palette, flipX = flipX)
+    drawToneBitmapWithHalo(
+        ox = ox + drawX * u,
+        oy = oy + gy * u,
+        rows = COFFEE_MUG_5X4,
+        u = u,
+        palette = palette,
+        flipX = flipX,
+        haloColor = haloColor
+    )
     // 3-frame staggered rising pixel steam wisps
     val sFrame = ((animTimeSec * 4.5f).toInt() % 3 + 3) % 3
     val steamCol1 = if (palette.isNight) palette.tone3 else palette.tone2
@@ -1825,21 +1959,41 @@ private fun DrawScope.drawMugWithSteam(
 // 6. Sleeping Buddy in Bed (Sculpted Head on Pillow + Quilted Blanket + Zzz)
 // =============================================================================
 
-private val SLEEPING_HEAD_6X5: Array<String> = arrayOf(
-    ".4444.",
-    "411234",
-    "414434",
-    "401234",
-    ".4444."
+// Full-scale 10w x 9h Sculpted Sleeping Buddy Head (facing left on right-side pillow;
+// exact same hair crown, fringe, ear, nose, cheek & calm smile proportions as BUDDY_HEAD_OPEN!)
+private val SLEEPING_HEAD_10X9: Array<String> = arrayOf(
+    "..444444..",
+    ".42112234.",
+    "4432222334",
+    "4111114434",
+    "4100111434",
+    "4144111144",
+    ".41011114.",
+    ".41311114.",
+    "..444444.."
+)
+
+// Open-eyed variant used briefly while Buddy settles onto the pillow during CLIMBING_INTO_BED
+private val SLEEPING_HEAD_AWAKE_10X9: Array<String> = arrayOf(
+    "..444444..",
+    ".42112234.",
+    "4432222334",
+    "4111114434",
+    "4104111434",
+    "4144111144",
+    ".41011114.",
+    ".41311114.",
+    "..444444.."
 )
 
 /**
- * Draws the sleeping (or snoozed-under-blanket) buddy integrated onto the `22u`-wide home bed
- * centered at [bedCenterX] with mattress top at `floorY - 9u`.
+ * Draws the sleeping, snoozed-under-blanket, or climbing-into-bed Buddy integrated onto the
+ * `22u`-wide home bed centered at [bedCenterX] with mattress top at `floorY - 9u`.
  *
- * Renders sculpted head resting flush on the pillow (`9u..13u`), a cozy 50% Bayer-dithered
- * quilted blanket drawn OVER the sleeper's torso (`9u..14u`, rising `1u` with breath, or pulled
- * over the nose when [snoozed]), and 3-size floating pixel `Z` particles.
+ * Features Buddy's full-scale sculpted head propped prominently on a plump high-contrast pillow
+ * (zero harsh white sticker halo!), striped pajama collar & shoulder peeking above a softer-contrast
+ * Bayer-dithered quilted blanket (`palette.decorPalette()`), gentle Night Glow moonlight highlight
+ * over the pillow & face, and optional [climbingProgress] (`0f..1f`) smoothly pulling the quilt up.
  */
 fun DrawScope.drawSleepingBuddyInBed(
     bedCenterX: Float,
@@ -1847,80 +2001,158 @@ fun DrawScope.drawSleepingBuddyInBed(
     u: Float,
     snoozed: Boolean,
     animTimeSec: Float,
-    palette: LcdPalette
+    palette: LcdPalette,
+    climbingProgress: Float? = null
 ) {
     if (u <= 0f) return
-    // Coordinate grid: 22u wide centered on bedCenterX, 20u tall above floorY
-    // Mattress top (9u above floorY) == gy = 11.
+    // Coordinate grid: 22u wide centered on bedCenterX (footboard 0..1, mattress 2..18, headboard 19..21),
+    // 22u tall above floorY so mattress top (floorY - 9u) == exact gy = 13!
     val ox = (bedCenterX - 11f * u).roundToInt().toFloat()
-    val oy = (floorY - 20f * u).roundToInt().toFloat()
-    val breathRise = if (sin(animTimeSec * 1.85f) > 0.25f) 1 else 0
+    val oy = (floorY - 22f * u).roundToInt().toFloat()
+    val climbP = climbingProgress?.coerceIn(0f, 1f)
+    val isClimbing = climbP != null
+    val breathRise = if (!isClimbing && sin(animTimeSec * 1.85f) > 0.25f) 1 else 0
 
-    // 1. Sculpted sleeping head resting flush on the right-side pillow (when not hidden under blanket)
-    if (!snoozed) {
-        drawToneBitmapWithHalo(
-            ox = ox + 13 * u,
-            oy = oy + 6 * u,
-            rows = SLEEPING_HEAD_6X5,
+    // 1. Plump High-Contrast Bed Pillow bolstered against headboard (x=12..18, gy=9..13)
+    val pillowFill = if (palette.isNight) palette.tone2 else palette.tone0
+    val pillowHighlight = if (palette.isNight) palette.tone3 else palette.tone0
+    val pillowCrease = if (palette.isNight) palette.tone1 else palette.tone2
+    drawPx(ox, oy, 13, 9, 5, 1, u, palette.tone4)
+    drawPx(ox, oy, 12, 10, 7, 3, u, palette.tone4)
+    drawPx(ox, oy, 13, 10, 5, 2, u, pillowFill)
+    drawPx(ox, oy, 14, 10, 3, 1, u, pillowHighlight)
+    drawPx(ox, oy, 13, 12, 5, 1, u, pillowCrease)
+
+    // 2. Soft Night Glow Elliptical / Bayer Moonlight Highlight over Pillow & Buddy's Face
+    if (palette.isNight) {
+        drawBayerDitherRect(
+            left = ox + 9f * u,
+            top = oy + 4f * u,
+            width = 11f * u,
+            height = 9f * u,
             u = u,
-            palette = palette
+            color = palette.tone3,
+            level = 1,
+            alpha = 0.20f
+        )
+        drawBayerDitherRect(
+            left = ox + 10.5f * u,
+            top = oy + 5.5f * u,
+            width = 8f * u,
+            height = 6f * u,
+            u = u,
+            color = palette.lampGlow,
+            level = 2,
+            alpha = 0.14f
         )
     }
 
-    // 2. Cozy 50% Bayer-dithered quilted blanket drawn OVER torso (9u..14u, rising 1u with breath)
+    // 3. Striped Pajama Collar & Shoulder peeking above the folded blanket cuff (x=7..13, gy=9..13)
+    val pjLight = if (palette.isNight) palette.tone3 else palette.tone0
+    val pjStripe = palette.tone2
+    drawPx(ox, oy, 8, 9, 5, 1, u, palette.tone4)
+    drawPx(ox, oy, 7, 10, 6, 3, u, palette.tone4)
+    drawPx(ox, oy, 8, 10, 4, 1, u, pjLight)
+    drawPx(ox, oy, 8, 11, 4, 1, u, pjStripe)
+    drawPx(ox, oy, 8, 12, 4, 1, u, pjLight)
+    // Crisp white pajama collar lapel right under Buddy's chin
+    drawPx(ox, oy, 11, 9, 2, 2, u, palette.tone4)
+    drawPx(ox, oy, 11, 10, 1, 1, u, pjLight)
+
+    // 4. Full-Scale Sculpted Buddy Head resting prominently on the plump pillow (zero harsh white halo!)
+    val settleOffsetU = if (isClimbing) {
+        val settleP = ((climbP ?: 1f) / 0.30f).coerceIn(0f, 1f)
+        ((1f - settleP) * 2f).roundToInt() // gently reclines 2u down onto pillow!
+    } else {
+        0
+    }
+    val headRows = if (isClimbing && (climbP ?: 1f) < 0.72f) {
+        SLEEPING_HEAD_AWAKE_10X9
+    } else {
+        SLEEPING_HEAD_10X9
+    }
+    drawToneBitmap(
+        ox = ox + 10f * u,
+        oy = oy + (4 - settleOffsetU) * u,
+        rows = headRows,
+        u = u,
+        palette = palette
+    )
+
+    // 5. Softer-Contrast Bayer-Dithered Quilted Blanket (palette.decorPalette()) draped over torso
+    val quiltPalette = palette.decorPalette()
     val bLeft = 2
-    val bRight = if (snoozed) 19 else 14
-    val bW = bRight - bLeft
-    val bTop = 6 - breathRise
-    val bBottom = 12 // drapes 1u softly over mattress edge at gy=11!
+    val bRight = when {
+        isClimbing -> {
+            val pullP = (((climbP ?: 1f) - 0.15f) / 0.85f).coerceIn(0f, 1f)
+            val easedPull = pullP * (2f - pullP)
+            (5 + (easedPull * 6f).roundToInt()).coerceIn(5, 11)
+        }
+        snoozed -> 16 // pulled cozily over nose while sculpted hair crown peeks out!
+        else -> 11    // tucked cleanly to chest, leaving pajama collar & full head unmistakable!
+    }
+    val bW = (bRight - bLeft).coerceAtLeast(3)
+    val bTop = (if (snoozed) 7 else 8) - breathRise
+    val bBottom = 14 // drapes 1u softly over mattress edge at gy=13!
     val bH = bBottom - bTop
 
-    // Rounded blanket outline (clipped top corners)
-    drawPx(ox, oy, bLeft + 1, bTop, bW - 2, 1, u, palette.tone4)
-    drawPx(ox, oy, bLeft, bTop + 1, bW, bH - 1, u, palette.tone4)
-    // Interior quilt fill (tone2) + 50% Bayer-dithered diamond quilt weave (tone3)
-    drawPx(ox, oy, bLeft + 1, bTop + 1, bW - 2, bH - 2, u, palette.tone2)
+    // Rounded blanket outline in receded quiltPalette for clean hierarchy below Buddy's head
+    drawPx(ox, oy, bLeft + 1, bTop, bW - 2, 1, u, quiltPalette.tone4)
+    drawPx(ox, oy, bLeft, bTop + 1, bW, bH - 1, u, quiltPalette.tone4)
+    // Interior quilt fill (tone2) + 50% Bayer-dithered quilted weave (tone3)
+    drawPx(ox, oy, bLeft + 1, bTop + 1, bW - 2, bH - 2, u, quiltPalette.tone2)
     drawBayerDitherRect(
         left = ox + (bLeft + 1) * u,
         top = oy + (bTop + 1) * u,
         width = (bW - 2) * u,
         height = (bH - 2) * u,
         u = u,
-        color = palette.tone3,
-        level = 2
+        color = quiltPalette.tone3,
+        level = 2,
+        alpha = 0.85f
     )
     // Soft highlight along top ridge of blanket mound
-    val ridgeHi = if (palette.isNight) palette.tone3 else palette.tone0
-    drawPx(ox, oy, bLeft + 2, bTop + 1, bW - 5, 1, u, ridgeHi)
+    val ridgeHi = if (palette.isNight) quiltPalette.tone3 else quiltPalette.tone0
+    if (bW > 5) {
+        drawPx(ox, oy, bLeft + 2, bTop + 1, bW - 5, 1, u, ridgeHi)
+    }
 
-    // Folded turn-down quilt cuff on neck/head edge
+    // Crisp folded blanket cuff with peak-contrast tone4 trim
     val cuffX = bRight - 2
     drawPx(ox, oy, cuffX, bTop + 1, 1, bH - 2, u, if (palette.isNight) palette.tone3 else palette.tone0)
     drawPx(ox, oy, cuffX - 1, bTop + 1, 1, bH - 2, u, palette.tone4)
 
-    // 3. 3-size floating pixel 'Z' particles drifting gently upward
-    val zCount = if (snoozed) 2 else 3
-    val zOriginX = ox + (if (snoozed) 15f else 15.5f) * u
-    val zOriginY = oy + 4.5f * u
-    val zBaseCol = palette.tone4
-    for (i in 0 until zCount) {
-        val phase = (animTimeSec * 0.48f + i * (1f / zCount)) % 1f
-        val rise = phase * 11f * u
-        val drift = sin(phase * PI.toFloat() * 2f + i * 1.4f) * 2.2f * u
-        val zAlpha = (sin(phase * PI.toFloat()) * 0.90f).coerceIn(0f, 0.90f)
-        if (zAlpha <= 0.04f) continue
-        val zPx = when {
-            phase < 0.33f -> (u * 0.55f).coerceAtLeast(1f)
-            phase < 0.66f -> (u * 0.78f).coerceAtLeast(1.2f)
-            else -> (u * 1.0f).coerceAtLeast(1.5f)
+    // While climbing into bed, show Buddy's hand gripping the blanket cuff as he pulls it up!
+    if (isClimbing && (climbP ?: 1f) < 0.95f) {
+        drawPx(ox, oy, cuffX, bTop + 1, 2, 2, u, palette.tone4)
+        drawPx(ox, oy, cuffX + 1, bTop + 1, 1, 1, u, palette.tone1)
+    }
+
+    // 6. 3-size floating pixel 'Z' particles drifting gently upward once asleep (or nearly asleep)
+    if (!isClimbing || (climbP ?: 0f) >= 0.88f) {
+        val zCount = if (snoozed) 2 else 3
+        val zOriginX = ox + (if (snoozed) 14.5f else 13.5f) * u
+        val zOriginY = oy + 3.0f * u
+        val zBaseCol = palette.tone4
+        for (i in 0 until zCount) {
+            val phase = (animTimeSec * 0.48f + i * (1f / zCount)) % 1f
+            val rise = phase * 11f * u
+            val drift = sin(phase * PI.toFloat() * 2f + i * 1.4f) * 2.2f * u
+            val zAlpha = (sin(phase * PI.toFloat()) * 0.90f).coerceIn(0f, 0.90f)
+            if (zAlpha <= 0.04f) continue
+            val zPx = when {
+                phase < 0.33f -> (u * 0.55f).coerceAtLeast(1f)
+                phase < 0.66f -> (u * 0.78f).coerceAtLeast(1.2f)
+                else -> (u * 1.0f).coerceAtLeast(1.5f)
+            }
+            drawPixelText(
+                text = "Z",
+                left = zOriginX + drift,
+                top = zOriginY - rise,
+                px = zPx,
+                color = zBaseCol.copy(alpha = zAlpha)
+            )
         }
-        drawPixelText(
-            text = "Z",
-            left = zOriginX + drift,
-            top = zOriginY - rise,
-            px = zPx,
-            color = zBaseCol.copy(alpha = zAlpha)
-        )
     }
 }
 
@@ -2511,7 +2743,7 @@ fun DrawScope.drawMechanicActor(
         drawPx(ox, oy, drawX, gy, gw, gh, u, color)
     }
 
-    val haloColor = palette.tone0
+    val haloColor = palette.clockPanelBg.copy(alpha = 0.70f)
     fun pxHalo(gx: Int, gy: Int, gw: Int, gh: Int) {
         px(gx - 1, gy, gw + 2, gh, haloColor)
         px(gx, gy - 1, gw, gh + 2, haloColor)

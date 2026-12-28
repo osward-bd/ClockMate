@@ -62,8 +62,8 @@ import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.ClockLayout
 import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
-import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.WeatherState
+import com.clockmate.app.ui.canvas.LivingDioramaCanvas
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.computeSplitOuterBezelStroke
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawClockMechanicsOverlay
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawMatchingSplitPanelFrame
@@ -82,22 +82,6 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-
-private fun resolveSceneGroup(phase: DailyPhase): Int = when (phase) {
-    DailyPhase.WORKING,
-    DailyPhase.SCHEDULED_BREAK -> 0
-
-    DailyPhase.COMMUTING_TO_WORK,
-    DailyPhase.MOTORCYCLE_COMMUTE_HOME -> 1
-
-    DailyPhase.SLEEPING,
-    DailyPhase.WAKING_UP,
-    DailyPhase.MORNING_PREP,
-    DailyPhase.ARRIVING_HOME,
-    DailyPhase.HOME_EVENING,
-    DailyPhase.PRE_BED_ROUTINE,
-    DailyPhase.WEEKEND_HOME -> 2
-}
 
 /**
  * Primary fullscreen monochrome LCD Clock + Living Diorama screen.
@@ -200,18 +184,18 @@ fun ClockScreen(
     }
 
     // 5) Smooth room transition veil (Office <-> Honda ADV 160 Commute Road <-> Home)
-    val currentSceneGroup = resolveSceneGroup(buddyState.phase)
-    var previousSceneGroup by remember { mutableIntStateOf(currentSceneGroup) }
+    val currentSceneKind = LivingDioramaCanvas.resolveSceneKind(buddyState.phase, buddyState.activity)
+    var previousSceneKind by remember { mutableStateOf(currentSceneKind) }
     val sceneFade = remember { Animatable(1f) }
 
-    LaunchedEffect(currentSceneGroup) {
-        if (currentSceneGroup != previousSceneGroup) {
+    LaunchedEffect(currentSceneKind) {
+        if (currentSceneKind != previousSceneKind) {
             sceneFade.snapTo(0f)
             sceneFade.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
             )
-            previousSceneGroup = currentSceneGroup
+            previousSceneKind = currentSceneKind
         }
     }
 

@@ -115,6 +115,24 @@ object LivingDioramaCanvas {
         DailyPhase.WEEKEND_HOME -> DioramaSceneKind.HOME
     }
 
+    fun resolveSceneKind(phase: DailyPhase, activity: BuddyActivity): DioramaSceneKind = when (activity) {
+        BuddyActivity.LEAVING_HOME_TO_BIKE,
+        BuddyActivity.MOUNTING_ADV160_HOME,
+        BuddyActivity.EATING_DINNER,
+        BuddyActivity.TURNING_OFF_LAMP,
+        BuddyActivity.CLIMBING_INTO_BED -> DioramaSceneKind.HOME
+
+        BuddyActivity.ARRIVING_OFFICE_PARK,
+        BuddyActivity.ENTERING_OFFICE_DOOR,
+        BuddyActivity.LEAVING_OFFICE_TO_BIKE,
+        BuddyActivity.MOUNTING_ADV160_OFFICE -> DioramaSceneKind.OFFICE
+
+        BuddyActivity.RIDING_ADV160_TO_WORK,
+        BuddyActivity.RIDING_ADV160_HOME -> DioramaSceneKind.ROAD_COMMUTE
+
+        else -> resolveSceneKind(phase)
+    }
+
     /**
      * Computes the exact snapped floor baseline Y inside [stageRect] so room furniture,
      * Buddy, and the Clock Mechanic ladders all stand on the exact same floor plane.
@@ -171,7 +189,7 @@ object LivingDioramaCanvas {
         if (alpha <= 0.005f || stageRect.width <= 8f || stageRect.height <= 8f) return
 
         val effectivePalette = scalePaletteAlpha(palette, alpha)
-        val sceneKind = sceneKindOverride ?: resolveSceneKind(buddyState.phase)
+        val sceneKind = sceneKindOverride ?: resolveSceneKind(buddyState.phase, buddyState.activity)
         val camera = buildCamera(
             stageRect = stageRect,
             buddyState = buddyState,
@@ -290,8 +308,13 @@ object LivingDioramaCanvas {
         val maxScroll = (worldWidthPx - stageRect.width).coerceAtLeast(0f)
         val focusNormX = when (buddyState.activity) {
             BuddyActivity.SLEEPING_IN_BED,
-            BuddyActivity.SNOOZED_UNDER_BLANKET -> 0.91f
-            BuddyActivity.PARKING_ADV160 -> 0.135f
+            BuddyActivity.SNOOZED_UNDER_BLANKET,
+            BuddyActivity.TURNING_OFF_LAMP,
+            BuddyActivity.CLIMBING_INTO_BED -> 0.91f
+            BuddyActivity.PARKING_ADV160,
+            BuddyActivity.MOUNTING_ADV160_HOME -> 0.135f
+            BuddyActivity.ARRIVING_OFFICE_PARK,
+            BuddyActivity.MOUNTING_ADV160_OFFICE -> 0.93f
             else -> buddyState.normalizedX.coerceIn(0f, 1f)
         }
         val cameraScrollPx = (focusNormX * worldWidthPx - stageRect.width * 0.5f)
@@ -1212,6 +1235,8 @@ object LivingDioramaCanvas {
         val floorY = camera.floorY
         val worldL = camera.worldLeftPx
         val worldR = worldL + camera.worldWidthPx
+        val officeExteriorWallX = camera.xAt(0.872f)
+        val outdoorLeftX = (officeExteriorWallX + 2f * u).roundToInt().toFloat()
         val bgPalette = roomPalette.decorPalette()
 
         // 0) Exterior Architectural Cutaway in Adaptive Split View (above 62u slab)
@@ -1219,9 +1244,11 @@ object LivingDioramaCanvas {
             drawOfficeExteriorCutaway(stageRect, camera, weather, bgPalette, animTimeSec)
         }
 
-        // 1) Room Walls, Beadboard Wainscoting, Ceiling Slab, Floorboards & Woven Rug
-        drawInteriorBackdrop(worldL, worldR, stageRect, camera, bgPalette, isUnifiedMode)
-        drawWoodenFloorboards(worldL, worldR, stageRect, camera, bgPalette)
+        // 1) Room Walls, Beadboard Wainscoting, Ceiling Slab, Floorboards & Compact Outdoor Office Curb Apron
+        drawInteriorBackdrop(worldL, officeExteriorWallX, stageRect, camera, bgPalette, isUnifiedMode)
+        drawWoodenFloorboards(worldL, officeExteriorWallX, stageRect, camera, bgPalette)
+        drawOfficeOutdoorCurbApron(outdoorLeftX, worldR, stageRect, camera, bgPalette, isUnifiedMode)
+        drawOfficeExteriorDividerWall(officeExteriorWallX, camera, bgPalette, isUnifiedMode)
 
         val chairX = camera.xAt(0.345f)
         val deskLeftX = (chairX + 5f * u).roundToInt().toFloat()
@@ -1268,8 +1295,10 @@ object LivingDioramaCanvas {
         // Floating Wooden Bookshelf + Hanging Ivy above Break Table (30u..40u)
         drawOfficeBookshelfWithIvy(bistroTableX, camera, bgPalette)
 
-        // Paneled Office Exit Door (0.910f, 0u..36u + EXIT plaque 37u..42u)
-        drawOfficeExitDoor(camera.xAt(0.910f), camera, bgPalette)
+        // Paneled Office Exit Door (0.830f, 0u..36u + EXIT plaque 37u..42u, swings open on entry/exit!)
+        val officeDoorOpen = buddyState.activity == BuddyActivity.ENTERING_OFFICE_DOOR ||
+            buddyState.activity == BuddyActivity.LEAVING_OFFICE_TO_BIKE
+        drawOfficeExitDoor(camera.xAt(0.830f), camera, bgPalette, doorOpen = officeDoorOpen)
 
         // 3) Back Furniture Layer (drawn BEHIND Buddy in receded bgPalette!)
         val isBrewing = buddyState.activity == BuddyActivity.BREWING_COFFEE && !buddyState.isMoving
@@ -1294,15 +1323,100 @@ object LivingDioramaCanvas {
             hasLunch = hasLunch
         )
 
-        // 4) Autonomous Buddy Character (full peak-contrast palette!)
-        val buddyX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f))
-        drawBuddySprite(
-            footX = buddyX,
-            floorY = floorY,
-            u = u,
-            state = buddyState,
-            palette = buddyPalette
-        )
+        // 4) Office Curb Honda ADV 160 & Autonomous Buddy Character (full peak-contrast palette!)
+        val isArrivingPark = buddyState.activity == BuddyActivity.ARRIVING_OFFICE_PARK
+        val isMountingOffice = buddyState.activity == BuddyActivity.MOUNTING_ADV160_OFFICE
+        val parkedOfficeBikeX = camera.xAt(0.945f)
+
+        when {
+            isArrivingPark -> {
+                val rollP = (buddyState.activityProgress / 0.55f).coerceIn(0f, 1f)
+                val easedRoll = 1f - (1f - rollP) * (1f - rollP)
+                val bikeX = camera.xAt(1.07f - easedRoll * 0.125f)
+                val stopped = rollP >= 0.95f
+                val stillOnBike = buddyState.activityProgress < 0.60f
+                drawHondaAdv160(
+                    centerX = bikeX,
+                    groundY = floorY,
+                    u = u,
+                    facingRight = false,
+                    wheelSpinRad = if (stopped) 0f else rollP * 14f,
+                    suspensionBobU = if (stopped) 0f else sin(animTimeSec * 14f) * 0.35f,
+                    withRider = stillOnBike,
+                    kickstandDown = stopped,
+                    headlightOn = !stopped,
+                    animTimeSec = animTimeSec,
+                    palette = buddyPalette
+                )
+                if (!stillOnBike) {
+                    drawBuddySprite(
+                        footX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.96f)),
+                        floorY = floorY,
+                        u = u,
+                        state = buddyState,
+                        palette = buddyPalette
+                    )
+                }
+            }
+
+            isMountingOffice -> {
+                val mounted = buddyState.activityProgress >= 0.45f
+                val rollOutP = ((buddyState.activityProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                val easedOut = rollOutP * rollOutP
+                val bikeX = camera.xAt(0.945f + easedOut * 0.18f)
+                drawHondaAdv160(
+                    centerX = bikeX,
+                    groundY = floorY,
+                    u = u,
+                    facingRight = mounted,
+                    wheelSpinRad = rollOutP * 16f,
+                    suspensionBobU = when {
+                        rollOutP > 0.01f -> sin(animTimeSec * 16f) * 0.38f
+                        mounted -> sin(animTimeSec * 10f) * 0.12f
+                        else -> 0f
+                    },
+                    withRider = mounted,
+                    kickstandDown = !mounted,
+                    headlightOn = mounted,
+                    animTimeSec = animTimeSec,
+                    palette = buddyPalette
+                )
+                if (!mounted) {
+                    drawBuddySprite(
+                        footX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.96f)),
+                        floorY = floorY,
+                        u = u,
+                        state = buddyState,
+                        palette = buddyPalette
+                    )
+                }
+            }
+
+            else -> {
+                // ADV 160 visibly parked outside the office exit door throughout the workday!
+                drawHondaAdv160(
+                    centerX = parkedOfficeBikeX,
+                    groundY = floorY,
+                    u = u,
+                    facingRight = false,
+                    wheelSpinRad = 0f,
+                    suspensionBobU = 0f,
+                    withRider = false,
+                    kickstandDown = true,
+                    headlightOn = false,
+                    animTimeSec = animTimeSec,
+                    palette = buddyPalette
+                )
+                val buddyX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.96f))
+                drawBuddySprite(
+                    footX = buddyX,
+                    floorY = floorY,
+                    u = u,
+                    state = buddyState,
+                    palette = buddyPalette
+                )
+            }
+        }
 
         // 5) Foreground Overlap Layer (Chair near armrest & desk front lip IN FRONT of seated Buddy!)
         if (isTyping) {
@@ -1801,31 +1915,40 @@ object LivingDioramaCanvas {
     private fun DrawScope.drawOfficeExitDoor(
         centerX: Float,
         camera: DioramaCamera,
-        palette: LcdPalette
+        palette: LcdPalette,
+        doorOpen: Boolean = false
     ) {
         val u = camera.u
-        val ox = (centerX - 10f * u).roundToInt().toFloat()
+        val ox = (centerX - 8f * u).roundToInt().toFloat()
         val topY = camera.yUp(36f)
 
-        // Outer door casing (20w x 36h, 0u..36u)
-        drawBox(ox, topY, 0, 0, 20, 36, u, fill = palette.tone2, stroke = palette.tone4)
-        drawBox(ox, topY, 1, 1, 18, 35, u, fill = palette.tone1, stroke = palette.tone3)
-        // Frosted upper glass pane (18u..33u) with diagonal sheen
-        drawBox(ox, topY, 3, 3, 14, 15, u, fill = palette.tone0, stroke = palette.tone4)
-        drawPx(ox, topY, 5, 5, 2, 1, u, palette.tone2)
-        drawPx(ox, topY, 6, 6, 2, 1, u, palette.tone2)
-        drawPx(ox, topY, 7, 7, 2, 1, u, palette.tone2)
-        drawPx(ox, topY, 11, 12, 3, 1, u, palette.tone2)
-        // Recessed lower wood panel (3u..15u)
-        drawBox(ox, topY, 3, 21, 14, 12, u, fill = palette.tone2, stroke = palette.tone3)
-        drawPx(ox, topY, 4, 22, 12, 1, u, palette.tone3.copy(alpha = 0.6f))
-        // Lever handle at 16u
-        drawPx(ox, topY, 14, 19, 3, 2, u, palette.tone4)
-        drawPx(ox, topY, 15, 19, 1, 1, u, if (palette.isNight) palette.lampGlow else palette.tone0)
+        // Outer door casing (16w x 36h, 0u..36u)
+        drawBox(ox, topY, 0, 0, 16, 36, u, fill = if (doorOpen) palette.tone0 else palette.tone2, stroke = palette.tone4)
+        if (doorOpen) {
+            // Open office exit doorway depth + door leaf swung cleanly inward on left
+            drawBayerDitherRect(ox + 7f * u, topY + u, 8f * u, 34f * u, u, palette.tone2, level = 1, alpha = 0.45f)
+            drawBox(ox, topY, 1, 1, 6, 35, u, fill = palette.tone1, stroke = palette.tone4)
+            drawBox(ox, topY, 2, 3, 4, 14, u, fill = palette.tone0, stroke = palette.tone4)
+            drawBox(ox, topY, 2, 20, 4, 13, u, fill = palette.tone2, stroke = palette.tone3)
+        } else {
+            drawBox(ox, topY, 1, 1, 14, 35, u, fill = palette.tone1, stroke = palette.tone3)
+            // Frosted upper glass pane (18u..33u) with diagonal sheen
+            drawBox(ox, topY, 3, 3, 10, 15, u, fill = palette.tone0, stroke = palette.tone4)
+            drawPx(ox, topY, 5, 5, 2, 1, u, palette.tone2)
+            drawPx(ox, topY, 6, 6, 2, 1, u, palette.tone2)
+            drawPx(ox, topY, 7, 7, 2, 1, u, palette.tone2)
+            drawPx(ox, topY, 9, 12, 2, 1, u, palette.tone2)
+            // Recessed lower wood panel (3u..15u)
+            drawBox(ox, topY, 3, 21, 10, 12, u, fill = palette.tone2, stroke = palette.tone3)
+            drawPx(ox, topY, 4, 22, 8, 1, u, palette.tone3.copy(alpha = 0.6f))
+            // Lever handle at 16u
+            drawPx(ox, topY, 11, 19, 3, 2, u, palette.tone4)
+            drawPx(ox, topY, 12, 19, 1, 1, u, if (palette.isNight) palette.lampGlow else palette.tone0)
+        }
 
         // Dark EXIT plaque above door (37u..42u)
         val plaqueY = camera.yUp(42f)
-        drawBox(ox, plaqueY, 3, 0, 14, 5, u, fill = palette.tone4, stroke = palette.tone4)
+        drawBox(ox, plaqueY, 1, 0, 14, 5, u, fill = palette.tone4, stroke = palette.tone4)
         val textPx = (u * 0.56f).coerceIn(1.1f, 7.5f)
         val textW = measurePixelTextWidth("EXIT", textPx)
         drawPixelText(
@@ -1835,6 +1958,86 @@ object LivingDioramaCanvas {
             px = textPx,
             color = palette.tone0
         )
+    }
+
+    private fun DrawScope.drawOfficeOutdoorCurbApron(
+        leftPx: Float,
+        rightPx: Float,
+        stageRect: Rect,
+        camera: DioramaCamera,
+        palette: LcdPalette,
+        isUnifiedMode: Boolean
+    ) {
+        val u = camera.u
+        val floorY = camera.floorY
+        val curbW = (rightPx - leftPx).coerceAtLeast(0f)
+        if (curbW <= 0f) return
+
+        // Exterior facade backdrop behind the office bike parking apron
+        val topY = camera.roomTopY
+        drawRect(palette.tone0, Offset(leftPx, topY), Size(curbW, (floorY - topY).coerceAtLeast(0f)))
+        drawBayerDitherRect(
+            left = leftPx,
+            top = topY,
+            width = curbW,
+            height = (floorY - topY).coerceAtLeast(0f),
+            u = u,
+            color = palette.tone1,
+            level = 2,
+            alpha = 0.65f
+        )
+        // Subtle architectural concrete cladding courses
+        val maxElevU = ((floorY - topY) / u).coerceAtLeast(ROOM_CEILING_U)
+        var elev = 6f
+        while (elev < maxElevU) {
+            drawRect(palette.tone2.copy(alpha = 0.36f), Offset(leftPx, camera.yUp(elev)), Size(curbW, max(1f, u * 0.6f)))
+            elev += 6f
+        }
+        // Compact steel entrance canopy overhead (36u..40u)
+        val curbCols = (curbW / u).roundToInt().coerceAtLeast(6)
+        drawPx(leftPx, camera.yUp(40f), 0, 0, curbCols, 1, u, palette.tone4)
+        drawPx(leftPx, camera.yUp(39f), 0, 0, curbCols, 2, u, palette.tone3)
+        drawPx(leftPx, camera.yUp(37f), 0, 0, curbCols, 1, u, palette.tone4)
+
+        // Subtle catwalk recess shadow in Unified mode
+        if (isUnifiedMode) {
+            val topShadowY = stageRect.top.roundToInt().toFloat()
+            val shadowLineH = max(1f, u)
+            drawRect(
+                color = palette.tone3.copy(alpha = if (palette.isNight) 0.30f else 0.20f),
+                topLeft = Offset(leftPx, topShadowY),
+                size = Size(curbW, shadowLineH)
+            )
+        }
+
+        // Reflective parking bollard & compact "P" bike bay sign near exterior wall
+        drawPx(leftPx, floorY, 2, -6, 2, 6, u, palette.tone4)
+        drawPx(leftPx, floorY, 2, -5, 2, 1, u, rimHi(palette))
+        drawPx(leftPx, camera.yUp(26f), 4, 0, 5, 5, u, palette.tone4)
+        drawPx(leftPx, camera.yUp(25f), 5, 0, 3, 3, u, palette.tone0)
+        drawPx(leftPx, camera.yUp(25f), 6, 0, 1, 3, u, palette.tone4)
+
+        // Concrete sidewalk & curb apron below floorY
+        val apronH = (stageRect.bottom - floorY).coerceAtLeast(0f)
+        drawRect(palette.tone2, Offset(leftPx - 2f * u, floorY), Size(curbW + 2f * u, apronH))
+        drawBayerDitherRect(leftPx, floorY, curbW, apronH, u, palette.tone3, level = 1, alpha = 0.38f)
+        // Painted bike parking stall border tick
+        drawPx(leftPx, floorY, 3, 2, (curbCols - 5).coerceAtLeast(6), 1, u, rimHi(palette))
+        drawRect(palette.tone4, Offset(leftPx - 2f * u, floorY), Size(curbW + 2f * u, max(1.5f, u)))
+    }
+
+    private fun DrawScope.drawOfficeExteriorDividerWall(
+        wallX: Float,
+        camera: DioramaCamera,
+        palette: LcdPalette,
+        isUnifiedMode: Boolean
+    ) {
+        val u = camera.u
+        val topY = if (isUnifiedMode) camera.roomTopY else camera.slabTopY
+        val hU = ((camera.floorY - topY) / u).roundToInt().coerceAtLeast(ROOM_CEILING_U.roundToInt())
+        drawPx(wallX, topY, 0, 0, 2, hU, u, palette.tone3)
+        drawPx(wallX, topY, 0, 0, 1, hU, u, palette.tone4)
+        drawPx(wallX, topY, 1, 0, 1, hU, u, palette.tone4)
     }
 
     private fun DrawScope.drawHangingPendantLamp(
@@ -1903,12 +2106,14 @@ object LivingDioramaCanvas {
 
         val isSleeping = buddyState.activity == BuddyActivity.SLEEPING_IN_BED
         val isSnoozed = buddyState.activity == BuddyActivity.SNOOZED_UNDER_BLANKET
-        val isAwake = !isSleeping && !isSnoozed
+        val isClimbingBed = buddyState.activity == BuddyActivity.CLIMBING_INTO_BED
+        val isAwake = !isSleeping && !isSnoozed && !isClimbingBed
         val isCooking = !buddyState.isMoving && (
             buddyState.activity == BuddyActivity.COOKING_DINNER ||
                 (buddyState.activity == BuddyActivity.MORNING_WASH_PREP &&
                     buddyState.activityProgress in 0.55f..0.82f)
             )
+        val isEatingDinner = buddyState.activity == BuddyActivity.EATING_DINNER && !buddyState.isMoving
         val isWatchingTv = buddyState.activity == BuddyActivity.WATCHING_TV_GAMING && !buddyState.isMoving
         val isWatering = buddyState.activity == BuddyActivity.WATERING_PLANT && !buddyState.isMoving
         val isChanging = buddyState.activity == BuddyActivity.CHANGING_CLOTHES && !buddyState.isMoving
@@ -1952,8 +2157,9 @@ object LivingDioramaCanvas {
         )
 
         // 2) Wall Features, Doors, Windows, Backsplash & Shelving
-        // Front Door (0.254f, 0u..36u, 16u wide cleanly clear of divider wall & key rack)
-        val doorOpen = buddyState.activity == BuddyActivity.ENTERING_HOME_DOOR
+        // Front Door (0.254f, 0u..36u, swings open cleanly when entering OR leaving home!)
+        val doorOpen = buddyState.activity == BuddyActivity.ENTERING_HOME_DOOR ||
+            buddyState.activity == BuddyActivity.LEAVING_HOME_TO_BIKE
         drawHomeFrontDoor(camera.xAt(0.254f), indoorLeftX, camera, bgPalette, doorOpen)
 
         // Wall Key Hook Rack locked at DOOR_KEY_HOOK_X + 5.6u so Buddy's raised hand hits peg (22u)!
@@ -2010,7 +2216,14 @@ object LivingDioramaCanvas {
         // 3) Back Furniture Layer (drawn BEHIND Buddy in receded bgPalette!)
         drawHomeKitchenCounterAndStove(kitchenX, camera, bgPalette, roomPalette, isCooking, animTimeSec)
         drawHomeSofaBack(sofaX, camera, bgPalette)
-        drawHomeCoffeeTable(coffeeTableX, camera, bgPalette)
+        drawHomeCoffeeTable(
+            centerX = coffeeTableX,
+            camera = camera,
+            palette = bgPalette,
+            activePalette = roomPalette,
+            hasDinner = isEatingDinner,
+            animTimeSec = animTimeSec
+        )
         drawHomeRetroTvConsole(tvConsoleX, camera, bgPalette, roomPalette, isWatchingTv, animTimeSec)
 
         // Potted Floor Plant locked at PLANT_X + 8.5u so watering-can spout pours right onto foliage!
@@ -2032,76 +2245,128 @@ object LivingDioramaCanvas {
 
         // 4) Signature Honda ADV 160 on Porch & Autonomous Buddy Character (full peak-contrast palette!)
         val isParking = buddyState.activity == BuddyActivity.PARKING_ADV160
-        if (isParking) {
-            val rollP = (buddyState.activityProgress / 0.55f).coerceIn(0f, 1f)
-            val easedRoll = 1f - (1f - rollP) * (1f - rollP)
-            val bikeX = camera.xAt(0.025f + easedRoll * 0.083f)
-            val stopped = rollP >= 0.95f
-            val stillOnBike = buddyState.activityProgress < 0.62f
-            drawHondaAdv160(
-                centerX = bikeX,
-                groundY = floorY,
-                u = u,
-                facingRight = true,
-                wheelSpinRad = if (stopped) 0f else rollP * 14f,
-                suspensionBobU = if (stopped) 0f else sin(animTimeSec * 14f) * 0.35f,
-                withRider = stillOnBike,
-                kickstandDown = stopped,
-                headlightOn = !stopped,
-                animTimeSec = animTimeSec,
-                palette = buddyPalette
-            )
-            // After stepping off, Buddy stands at exact PORCH_BIKE_X (0.182f) -> zero snap-back!
-            if (!stillOnBike) {
-                drawBuddySprite(
-                    footX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f)),
-                    floorY = floorY,
-                    u = u,
-                    state = buddyState,
-                    palette = buddyPalette
-                )
-            }
-        } else {
-            if (buddyState.bikeParkedAtHome) {
+        val isMountingHome = buddyState.activity == BuddyActivity.MOUNTING_ADV160_HOME
+        when {
+            isParking -> {
+                val rollP = (buddyState.activityProgress / 0.55f).coerceIn(0f, 1f)
+                val easedRoll = 1f - (1f - rollP) * (1f - rollP)
+                val bikeX = camera.xAt(0.025f + easedRoll * 0.083f)
+                val stopped = rollP >= 0.95f
+                val stillOnBike = buddyState.activityProgress < 0.62f
                 drawHondaAdv160(
-                    centerX = camera.xAt(0.108f),
+                    centerX = bikeX,
                     groundY = floorY,
                     u = u,
                     facingRight = true,
-                    wheelSpinRad = 0f,
-                    suspensionBobU = 0f,
-                    withRider = false,
-                    kickstandDown = true,
-                    headlightOn = false,
+                    wheelSpinRad = if (stopped) 0f else rollP * 14f,
+                    suspensionBobU = if (stopped) 0f else sin(animTimeSec * 14f) * 0.35f,
+                    withRider = stillOnBike,
+                    kickstandDown = stopped,
+                    headlightOn = !stopped,
                     animTimeSec = animTimeSec,
                     palette = buddyPalette
                 )
+                // After stepping off, Buddy stands at exact PORCH_BIKE_X (0.182f) -> zero snap-back!
+                if (!stillOnBike) {
+                    drawBuddySprite(
+                        footX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f)),
+                        floorY = floorY,
+                        u = u,
+                        state = buddyState,
+                        palette = buddyPalette
+                    )
+                }
             }
 
-            if (isSleeping || isSnoozed) {
-                drawSleepingBuddyInBed(
-                    bedCenterX = bedX,
-                    floorY = floorY,
+            isMountingHome -> {
+                val mounted = buddyState.activityProgress >= 0.45f
+                val rollOutP = ((buddyState.activityProgress - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                val easedOut = rollOutP * rollOutP
+                val bikeX = camera.xAt(0.108f - easedOut * 0.22f)
+                drawHondaAdv160(
+                    centerX = bikeX,
+                    groundY = floorY,
                     u = u,
-                    snoozed = isSnoozed,
+                    facingRight = !mounted,
+                    wheelSpinRad = rollOutP * 16f,
+                    suspensionBobU = when {
+                        rollOutP > 0.01f -> sin(animTimeSec * 16f) * 0.38f
+                        mounted -> sin(animTimeSec * 10f) * 0.12f
+                        else -> 0f
+                    },
+                    withRider = mounted,
+                    kickstandDown = !mounted,
+                    headlightOn = mounted,
                     animTimeSec = animTimeSec,
                     palette = buddyPalette
                 )
-            } else {
-                // During WAKING_UP_STRETCH, seat Buddy cleanly on the mattress at bedX + 1u
-                // so hips rest flush on 9u mattress with shins clear of footboard & nightstand!
-                val buddyFootX = if (buddyState.activity == BuddyActivity.WAKING_UP_STRETCH && !buddyState.isMoving) {
-                    (bedX + 1f * u).roundToInt().toFloat()
-                } else {
-                    camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f))
+                if (!mounted) {
+                    drawBuddySprite(
+                        footX = camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f)),
+                        floorY = floorY,
+                        u = u,
+                        state = buddyState,
+                        palette = buddyPalette
+                    )
                 }
-                drawBuddySprite(
-                    footX = buddyFootX,
-                    floorY = floorY,
-                    u = u,
-                    state = buddyState,
-                    palette = buddyPalette
-                )
+            }
+
+            else -> {
+                if (buddyState.bikeParkedAtHome) {
+                    drawHondaAdv160(
+                        centerX = camera.xAt(0.108f),
+                        groundY = floorY,
+                        u = u,
+                        facingRight = true,
+                        wheelSpinRad = 0f,
+                        suspensionBobU = 0f,
+                        withRider = false,
+                        kickstandDown = true,
+                        headlightOn = false,
+                        animTimeSec = animTimeSec,
+                        palette = buddyPalette
+                    )
+                }
+
+                when {
+                    isSleeping || isSnoozed -> {
+                        drawSleepingBuddyInBed(
+                            bedCenterX = bedX,
+                            floorY = floorY,
+                            u = u,
+                            snoozed = isSnoozed,
+                            animTimeSec = animTimeSec,
+                            palette = buddyPalette
+                        )
+                    }
+                    isClimbingBed -> {
+                        drawSleepingBuddyInBed(
+                            bedCenterX = bedX,
+                            floorY = floorY,
+                            u = u,
+                            snoozed = false,
+                            animTimeSec = animTimeSec,
+                            palette = buddyPalette,
+                            climbingProgress = buddyState.activityProgress
+                        )
+                    }
+                    else -> {
+                        // During WAKING_UP_STRETCH, seat Buddy cleanly on the mattress at bedX + 1u
+                        // so hips rest flush on 9u mattress with shins clear of footboard & nightstand!
+                        val buddyFootX = if (buddyState.activity == BuddyActivity.WAKING_UP_STRETCH && !buddyState.isMoving) {
+                            (bedX + 1f * u).roundToInt().toFloat()
+                        } else {
+                            camera.xAt(buddyState.normalizedX.coerceIn(0.05f, 0.95f))
+                        }
+                        drawBuddySprite(
+                            footX = buddyFootX,
+                            floorY = floorY,
+                            u = u,
+                            state = buddyState,
+                            palette = buddyPalette
+                        )
+                    }
+                }
             }
         }
 
@@ -2112,14 +2377,20 @@ object LivingDioramaCanvas {
 
         val seatedOnSofa = !buddyState.isMoving &&
             (buddyState.activity == BuddyActivity.READING_ON_COUCH ||
-                buddyState.activity == BuddyActivity.WATCHING_TV_GAMING)
+                buddyState.activity == BuddyActivity.WATCHING_TV_GAMING ||
+                buddyState.activity == BuddyActivity.EATING_DINNER)
         if (seatedOnSofa) {
             drawHomeSofaForegroundArm(sofaX, camera, bgPalette)
         }
 
         // 6) Emissive Bayer-Dithered Lighting & Night Sleep Moonlight Beam (full peak contrast!)
         val lampIntensity = 1f + backlightBoost.coerceIn(0f, 1f) * 0.35f
-        val porchLanternOn = isAwake && (!weather.isDaylight || roomPalette.isNight || buddyState.phase == DailyPhase.ARRIVING_HOME)
+        val porchLanternOn = isAwake && (
+            !weather.isDaylight ||
+                roomPalette.isNight ||
+                buddyState.phase == DailyPhase.ARRIVING_HOME ||
+                isMountingHome
+            )
         drawHomePorchLantern(
             centerX = camera.xAt(0.125f),
             camera = camera,
@@ -2157,8 +2428,8 @@ object LivingDioramaCanvas {
             )
         }
 
-        // Quiet diagonal 25% Bayer-dithered Moonlight Beam when asleep in Night Glow!
-        if (roomPalette.isNight && !buddyState.lampOn && (isSleeping || isSnoozed) &&
+        // Quiet diagonal 25% Bayer-dithered Moonlight Beam when asleep or climbing into bed in Night Glow!
+        if (roomPalette.isNight && !buddyState.lampOn && (isSleeping || isSnoozed || isClimbingBed) &&
             weather.weatherCondition != WeatherCondition.THUNDERSTORM
         ) {
             drawBedroomMoonlightBeam(bedWinX, camera, roomPalette)
@@ -2593,7 +2864,10 @@ object LivingDioramaCanvas {
     private fun DrawScope.drawHomeCoffeeTable(
         centerX: Float,
         camera: DioramaCamera,
-        palette: LcdPalette
+        palette: LcdPalette,
+        activePalette: LcdPalette = palette,
+        hasDinner: Boolean = false,
+        animTimeSec: Float = 0f
     ) {
         val u = camera.u
         val ox = (centerX - 4f * u).roundToInt().toFloat()
@@ -2607,10 +2881,27 @@ object LivingDioramaCanvas {
         // Tabletop at 6u
         drawPx(ox, floorY, 0, -6, 9, 1, u, rimHi(palette))
         drawPx(ox, floorY, 0, -5, 9, 1, u, palette.tone4)
-        // Tiny stacked book & coaster mug
-        drawPx(ox, floorY, 1, -7, 4, 1, u, palette.tone3)
-        drawPx(ox, floorY, 6, -8, 2, 2, u, palette.tone4)
-        drawPx(ox, floorY, 6, -8, 1, 1, u, rimHi(palette))
+
+        if (hasDinner) {
+            // Warm steaming dinner plate (left, closest to seated Buddy on sofa) + drink cup (right)
+            drawPx(ox, floorY, 0, -7, 6, 1, u, activePalette.tone4)
+            drawPx(ox, floorY, 1, -7, 4, 1, u, rimHi(activePalette))
+            drawPx(ox, floorY, 1, -8, 4, 1, u, activePalette.tone3)
+            drawPx(ox, floorY, 2, -9, 2, 1, u, activePalette.tone2)
+            // Drink tumbler beside plate
+            drawBox(ox, floorY, 6, -9, 3, 3, u, fill = rimHi(activePalette), stroke = activePalette.tone4)
+            // Rising pixel steam wisps above warm dinner plate
+            for (s in 0..1) {
+                val rise = ((animTimeSec * 2.8f + s * 2.0f) % 4f).roundToInt()
+                val sway = if (sin(animTimeSec * 4.5f + s * 2f) > 0f) 1 else 0
+                drawPx(ox, floorY, 2 + s + sway, -10 - rise, 1, 1, u, activePalette.tone3.copy(alpha = 0.78f))
+            }
+        } else {
+            // Tiny stacked book & coaster mug
+            drawPx(ox, floorY, 1, -7, 4, 1, u, palette.tone3)
+            drawPx(ox, floorY, 6, -8, 2, 2, u, palette.tone4)
+            drawPx(ox, floorY, 6, -8, 1, 1, u, rimHi(palette))
+        }
     }
 
     private fun DrawScope.drawHomeRetroTvConsole(
