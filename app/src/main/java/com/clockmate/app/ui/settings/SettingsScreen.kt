@@ -66,7 +66,9 @@ import com.clockmate.app.model.ClockLayout
 import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
 import com.clockmate.app.model.DailySchedule
+import com.clockmate.app.model.FocusTimerState
 import com.clockmate.app.model.NightGlowTint
+import com.clockmate.app.model.RenderStyle
 import com.clockmate.app.model.TempUnit
 import com.clockmate.app.model.TimeOfDay
 import com.clockmate.app.model.WeatherCondition
@@ -77,6 +79,7 @@ import com.clockmate.app.ui.theme.LcdPalette
 import com.clockmate.app.ui.theme.resolveLcdPalette
 import com.clockmate.app.weather.OpenMeteoClient
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class TimePickerTarget(
     val title: String,
@@ -115,7 +118,15 @@ fun SettingsScreen(
     onSetSimulatedMinuteOfDay: (Int?) -> Unit,
     onClearSimulation: () -> Unit,
     onSetSimulatedWeather: (WeatherCondition?) -> Unit,
-    onPreviewSimulationOnClock: () -> Unit
+    onPreviewSimulationOnClock: () -> Unit,
+    focusState: FocusTimerState = FocusTimerState(),
+    onSetRenderStyle: (RenderStyle) -> Unit = {},
+    onSetParallaxEnabled: (Boolean) -> Unit = {},
+    onSetAmbientSoundEnabled: (Boolean) -> Unit = {},
+    onSetAmbientSoundVolume: (Float) -> Unit = {},
+    onSetFocusDurationMinutes: (Int) -> Unit = {},
+    onStartOrToggleFocus: () -> Unit = {},
+    onResetFocus: () -> Unit = {}
 ) {
     val palette = remember(effectiveThemeMode, settings.nightGlowTint) {
         resolveLcdPalette(
@@ -190,12 +201,24 @@ fun SettingsScreen(
                                     settings = settings,
                                     effectiveThemeMode = effectiveThemeMode,
                                     weather = weather,
+                                    onSetRenderStyle = onSetRenderStyle,
+                                    onSetParallaxEnabled = onSetParallaxEnabled,
                                     onSetLayout = onSetLayout,
                                     onSetThemeMode = onSetThemeMode,
                                     onSetAutoNightGlow = onSetAutoNightGlow,
                                     onSetNightGlowTint = onSetNightGlowTint,
                                     onSetUse24HourFormat = onSetUse24HourFormat,
                                     onSetDimWhenUnplugged = onSetDimWhenUnplugged
+                                )
+                                FocusAndAmbienceCard(
+                                    palette = palette,
+                                    settings = settings,
+                                    focusState = focusState,
+                                    onSetFocusDurationMinutes = onSetFocusDurationMinutes,
+                                    onStartOrToggleFocus = onStartOrToggleFocus,
+                                    onResetFocus = onResetFocus,
+                                    onSetAmbientSoundEnabled = onSetAmbientSoundEnabled,
+                                    onSetAmbientSoundVolume = onSetAmbientSoundVolume
                                 )
                                 WeatherTempCard(
                                     palette = palette,
@@ -259,12 +282,24 @@ fun SettingsScreen(
                             settings = settings,
                             effectiveThemeMode = effectiveThemeMode,
                             weather = weather,
+                            onSetRenderStyle = onSetRenderStyle,
+                            onSetParallaxEnabled = onSetParallaxEnabled,
                             onSetLayout = onSetLayout,
                             onSetThemeMode = onSetThemeMode,
                             onSetAutoNightGlow = onSetAutoNightGlow,
                             onSetNightGlowTint = onSetNightGlowTint,
                             onSetUse24HourFormat = onSetUse24HourFormat,
                             onSetDimWhenUnplugged = onSetDimWhenUnplugged
+                        )
+                        FocusAndAmbienceCard(
+                            palette = palette,
+                            settings = settings,
+                            focusState = focusState,
+                            onSetFocusDurationMinutes = onSetFocusDurationMinutes,
+                            onStartOrToggleFocus = onStartOrToggleFocus,
+                            onResetFocus = onResetFocus,
+                            onSetAmbientSoundEnabled = onSetAmbientSoundEnabled,
+                            onSetAmbientSoundVolume = onSetAmbientSoundVolume
                         )
                         WeatherTempCard(
                             palette = palette,
@@ -584,6 +619,8 @@ private fun DisplayCard(
     settings: ClockSettings,
     effectiveThemeMode: ClockThemeMode,
     weather: WeatherState,
+    onSetRenderStyle: (RenderStyle) -> Unit,
+    onSetParallaxEnabled: (Boolean) -> Unit,
     onSetLayout: (ClockLayout) -> Unit,
     onSetThemeMode: (ClockThemeMode) -> Unit,
     onSetAutoNightGlow: (Boolean) -> Unit,
@@ -597,6 +634,34 @@ private fun DisplayCard(
     val sunsetLabel = formatTimeLabel(sunsetTime, settings.use24HourFormat)
 
     LcdSectionCard(palette = palette, title = "DISPLAY") {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = "VISUAL ENGINE",
+                color = palette.inkSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            LcdTwoOptionSlider(
+                selectedRight = settings.renderStyle == RenderStyle.CLASSIC_2D_LCD,
+                leftLabel = "3D MODERN",
+                rightLabel = "2D PIXEL",
+                onSelectRight = { isClassic2d ->
+                    onSetRenderStyle(if (isClassic2d) RenderStyle.CLASSIC_2D_LCD else RenderStyle.MODERN_3D)
+                },
+                palette = palette,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        LcdToggleRow(
+            palette = palette,
+            label = "3D Parallax Tilt / Drag",
+            subtitle = "Subtle gyroscope & touch-drag camera depth",
+            checked = settings.parallaxEnabled,
+            onCheckedChange = onSetParallaxEnabled
+        )
+
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
                 text = "LAYOUT",
@@ -689,6 +754,174 @@ private fun DisplayCard(
             checked = settings.dimWhenUnplugged,
             onCheckedChange = onSetDimWhenUnplugged
         )
+    }
+}
+
+@Composable
+private fun FocusAndAmbienceCard(
+    palette: LcdPalette,
+    settings: ClockSettings,
+    focusState: FocusTimerState,
+    onSetFocusDurationMinutes: (Int) -> Unit,
+    onStartOrToggleFocus: () -> Unit,
+    onResetFocus: () -> Unit,
+    onSetAmbientSoundEnabled: (Boolean) -> Unit,
+    onSetAmbientSoundVolume: (Float) -> Unit
+) {
+    val volumePct = (settings.ambientSoundVolume.coerceIn(0f, 1f) * 100f).roundToInt()
+    val focusCountdownStr = String.format(
+        Locale.US,
+        "%02d:%02d",
+        (focusState.remainingSeconds.coerceAtLeast(0)) / 60,
+        (focusState.remainingSeconds.coerceAtLeast(0)) % 60
+    )
+
+    LcdSectionCard(
+        palette = palette,
+        title = "FOCUS & AMBIENCE",
+        trailing = if (focusState.isActive) {
+            {
+                Text(
+                    text = if (focusState.isPaused) "PAUSED $focusCountdownStr" else "ACTIVE $focusCountdownStr",
+                    color = palette.inkPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.6.sp
+                )
+            }
+        } else {
+            null
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "FOCUS SESSION",
+                color = palette.inkSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            LcdSegmentedControl(
+                palette = palette,
+                options = listOf(15 to "15 MIN", 25 to "25 MIN", 45 to "45 MIN"),
+                selected = settings.focusDurationMinutes,
+                onSelect = onSetFocusDurationMinutes
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val primaryLabel = when {
+                    !focusState.isActive -> "START FOCUS"
+                    focusState.isPaused -> "RESUME ($focusCountdownStr)"
+                    else -> "PAUSE ($focusCountdownStr)"
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.inkPrimary)
+                        .clickable(onClick = onStartOrToggleFocus)
+                        .padding(vertical = 9.dp, horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = primaryLabel,
+                        color = palette.background,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.7.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (focusState.isActive) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.background)
+                            .border(1.5.dp, palette.borderStroke, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onResetFocus)
+                            .padding(vertical = 9.dp, horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "RESET",
+                            color = palette.inkPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = palette.borderStroke)
+
+        LcdToggleRow(
+            palette = palette,
+            label = "Ambient Soundscape",
+            subtitle = "Procedural room tone, ADV 160 commute & rain",
+            checked = settings.ambientSoundEnabled,
+            onCheckedChange = onSetAmbientSoundEnabled
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "AMBIENT VOLUME",
+                    color = palette.inkSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "$volumePct%",
+                    color = palette.inkPrimary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Slider(
+                value = settings.ambientSoundVolume.coerceIn(0f, 1f),
+                onValueChange = onSetAmbientSoundVolume,
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = palette.inkPrimary,
+                    activeTrackColor = palette.inkPrimary,
+                    inactiveTrackColor = palette.borderStroke
+                )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.background)
+                .border(1.dp, palette.borderStroke, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "Charging Stand Mode: Enable 'ClockMate 3D Clock' in Android Settings → Display → Screen Saver.",
+                color = palette.inkSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 14.sp
+            )
+        }
     }
 }
 

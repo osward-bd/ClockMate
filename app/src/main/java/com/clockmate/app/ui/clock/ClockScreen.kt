@@ -19,6 +19,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,12 +31,19 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AlarmOff
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Snooze
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -51,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +71,10 @@ import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.ClockLayout
 import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
+import com.clockmate.app.model.FocusTimerState
+import com.clockmate.app.model.RenderStyle
 import com.clockmate.app.model.WeatherState
+import com.clockmate.app.render3d.ClockMate3DSurface
 import com.clockmate.app.ui.canvas.LivingDioramaCanvas
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.computeSplitOuterBezelStroke
 import com.clockmate.app.ui.canvas.SevenSegmentCanvas.drawClockMechanicsOverlay
@@ -84,11 +96,14 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Primary fullscreen monochrome LCD Clock + Living Diorama screen.
+ * Primary fullscreen Clock + Living World screen.
  *
- * At rest, renders ZERO permanent top bars or chrome — 100% pure unobstructed
- * classic tabletop digital clock and autonomous pixel-art diorama. Tapping anywhere
- * reveals a compact monochrome floating top HUD strip that auto-hides after 4 seconds.
+ * Supports both the flagship **Modern 3D Architectural Engine** ([RenderStyle.MODERN_3D], default)
+ * backed by [ClockMate3DSurface] and the preserved retro **2D Pixel LCD** mode
+ * ([RenderStyle.CLASSIC_2D_LCD]).
+ *
+ * At rest, renders ZERO permanent top bars or chrome. Tapping the background (or frosted clock
+ * face in 3D mode) reveals a sleek auto-hiding top control HUD that fades out after 4 seconds.
  */
 @Composable
 fun ClockScreen(
@@ -107,8 +122,14 @@ fun ClockScreen(
     onOpenSettings: () -> Unit,
     onSnoozeAlarm: () -> Unit,
     onDismissAlarm: () -> Unit,
-    onExitSimulation: () -> Unit
+    onExitSimulation: () -> Unit,
+    focusState: FocusTimerState = FocusTimerState(),
+    onToggleFocus: () -> Unit = {},
+    onResetFocus: () -> Unit = {},
+    onToggleAmbientSound: () -> Unit = {}
 ) {
+    val isModern3D = settings.renderStyle == RenderStyle.MODERN_3D
+
     // 1) Tap-to-reveal auto-hiding top HUD state (4-second auto-hide)
     var hudVisible by remember { mutableStateOf(false) }
     var hudInteractionNonce by remember { mutableIntStateOf(0) }
@@ -183,7 +204,7 @@ fun ClockScreen(
         lerpLcdPalette(fromPalette, targetPalette, paletteBlend.value)
     }
 
-    // 5) Smooth room transition veil (Office <-> Honda ADV 160 Commute Road <-> Home)
+    // 5) Smooth room transition veil (Office <-> Honda ADV 160 Commute Road <-> Home, 2D mode)
     val currentSceneKind = LivingDioramaCanvas.resolveSceneKind(buddyState.phase, buddyState.activity)
     var previousSceneKind by remember { mutableStateOf(currentSceneKind) }
     val sceneFade = remember { Animatable(1f) }
@@ -199,46 +220,83 @@ fun ClockScreen(
         }
     }
 
-    // 6) Subtle OLED Burn-In Protection (±2.dp slow drift over ~4-minute cycle)
+    // 6) Subtle OLED Burn-In Protection (±2.dp slow drift over ~4-minute cycle for 2D mode)
     val driftPhase = buddyState.animTimeSec * 0.026f
     val burnInShiftXDp = sin(driftPhase) * 2.0f
     val burnInShiftYDp = cos(driftPhase * 0.73f) * 1.5f
 
+    val rootBackgroundColor = if (isModern3D) {
+        if (settings.themeMode == ClockThemeMode.NIGHT_GLOW) Color(0xFF0E1013) else Color(0xFFDAD3C6)
+    } else {
+        activePalette.background
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(activePalette.background)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                hudVisible = !hudVisible
-                if (hudVisible) hudInteractionNonce++
-            }
+            .background(rootBackgroundColor)
+            .then(
+                if (isModern3D) {
+                    Modifier
+                } else {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        hudVisible = !hudVisible
+                        if (hudVisible) hudInteractionNonce++
+                    }
+                }
+            )
     ) {
         val aspectRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1.77f
         val isCompactWidth = maxWidth < 600.dp
 
-        // Fullscreen Canvas: Wall-Mounted Clock + Living Room Diorama + Clock Mechanic Crew
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .offset {
-                    IntOffset(
-                        x = burnInShiftXDp.dp.toPx().roundToInt(),
-                        y = burnInShiftYDp.dp.toPx().roundToInt()
-                    )
-                }
-        ) {
-            val w = size.width
-            val h = size.height
-            if (w <= 16f || h <= 16f) return@Canvas
+        if (isModern3D) {
+            // Flagship Full-Bleed OpenGL ES 2.0 3D Architectural Living World + Frosted-Glass Clock
+            ClockMate3DSurface(
+                settings = settings,
+                weather = weather,
+                currentTime = currentTime,
+                secondFloat = secondFloat,
+                digitState = digitState,
+                buddyState = buddyState,
+                focusState = focusState,
+                isAlarmRinging = isAlarmRinging,
+                isAlarmSnoozed = isAlarmSnoozed,
+                backlightBoost = backlightBoost,
+                hudVisible = hudVisible,
+                onToggleHud = {
+                    hudVisible = !hudVisible
+                    if (hudVisible) hudInteractionNonce++
+                },
+                onRevealHud = {
+                    hudVisible = true
+                    hudInteractionNonce++
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // Preserved v2.2 Retro 2D Pixel LCD Clock + Living Diorama Canvas
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset {
+                        IntOffset(
+                            x = burnInShiftXDp.dp.toPx().roundToInt(),
+                            y = burnInShiftYDp.dp.toPx().roundToInt()
+                        )
+                    }
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 16f || h <= 16f) return@Canvas
 
-            // Subtle wall background tint across canvas
-            drawRect(color = activePalette.wallTint)
+                // Subtle wall background tint across canvas
+                drawRect(color = activePalette.wallTint)
 
-            when (settings.layout) {
-                ClockLayout.UNIFIED_LCD -> {
+                when (settings.layout) {
+                    ClockLayout.UNIFIED_LCD -> {
                     // Responsive horizontal margin so ultra-wide phones & 4:3 tablets both look crisp
                     val clockSideMargin = when {
                         aspectRatio > 2.0f -> w * 0.085f
@@ -414,20 +472,32 @@ fun ClockScreen(
                 }
             }
         }
+        }
 
-        // Tap-to-Reveal Auto-Hiding Top Monochrome LCD Control Strip (zero chrome at rest!)
+        // Tap-to-Reveal Auto-Hiding Top Control HUD (translucent frosted-glass in 3D, classic LCD in 2D; zero chrome at rest!)
         AnimatedVisibility(
             visible = hudVisible,
             enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(tween(220)),
             exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(tween(280)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 12.dp, start = 14.dp, end = 14.dp)
         ) {
-            FloatingLcdTopHud(
-                palette = activePalette,
+            val hudPalette = remember(isModern3D, settings.themeMode, activePalette) {
+                if (isModern3D) {
+                    resolveGlassHudPalette(isNight = settings.themeMode == ClockThemeMode.NIGHT_GLOW)
+                } else {
+                    activePalette
+                }
+            }
+
+            FloatingTopHud(
+                palette = hudPalette,
+                isModern3D = isModern3D,
                 layout = settings.layout,
                 themeMode = settings.themeMode,
+                focusState = focusState,
+                ambientSoundEnabled = settings.ambientSoundEnabled,
                 isAlarmRinging = isAlarmRinging,
                 isAlarmSnoozed = isAlarmSnoozed,
                 backlightActive = backlightActive,
@@ -439,6 +509,18 @@ fun ClockScreen(
                 onToggleTheme = {
                     hudInteractionNonce++
                     onToggleTheme()
+                },
+                onToggleFocus = {
+                    hudInteractionNonce++
+                    onToggleFocus()
+                },
+                onResetFocus = {
+                    hudInteractionNonce++
+                    onResetFocus()
+                },
+                onToggleAmbientSound = {
+                    hudInteractionNonce++
+                    onToggleAmbientSound()
                 },
                 onLightOrSnooze = {
                     hudInteractionNonce++
@@ -474,27 +556,44 @@ fun ClockScreen(
                 currentTime.hour,
                 currentTime.minute
             )
+            val isNight = settings.themeMode == ClockThemeMode.NIGHT_GLOW
+            val demoBg = if (isModern3D) {
+                if (isNight) Color(0xCC16181D) else Color(0xD6F4F0E8)
+            } else {
+                activePalette.clockPanelBg.copy(alpha = 0.94f)
+            }
+            val demoBorder = if (isModern3D) {
+                if (isNight) Color(0x66F5B461) else Color(0x5522262C)
+            } else {
+                activePalette.inkPrimary
+            }
+            val demoTextColor = if (isModern3D) {
+                if (isNight) Color(0xFFF5B461) else Color(0xFF1D2126)
+            } else {
+                activePalette.inkPrimary
+            }
+            val demoShape = RoundedCornerShape(if (isModern3D) 14.dp else 6.dp)
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = activePalette.clockPanelBg.copy(alpha = 0.94f),
-                border = BorderStroke(1.2.dp, activePalette.inkPrimary),
+                shape = demoShape,
+                color = demoBg,
+                border = BorderStroke(1.2.dp, demoBorder),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(demoShape)
                     .clickable { onExitSimulation() }
             ) {
                 Text(
                     text = "DEMO $demoTimeStr · TAP FOR LIVE",
-                    color = activePalette.inkPrimary,
+                    color = demoTextColor,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     letterSpacing = 0.8.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
 
-        // Crisp High-Contrast Monochrome LCD Alarm Ringing Overlay (Large SNOOZE + DISMISS buttons)
+        // Crisp High-Contrast Alarm Ringing Overlay (Large SNOOZE + DISMISS buttons)
         AnimatedVisibility(
             visible = isAlarmRinging,
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(240)),
@@ -503,8 +602,15 @@ fun ClockScreen(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
+            val alarmPalette = remember(isModern3D, settings.themeMode, activePalette) {
+                if (isModern3D) {
+                    resolveGlassHudPalette(isNight = settings.themeMode == ClockThemeMode.NIGHT_GLOW)
+                } else {
+                    activePalette
+                }
+            }
             AlarmRingingOverlay(
-                palette = activePalette,
+                palette = alarmPalette,
                 snoozeMinutes = settings.alarm.snoozeMinutes,
                 onSnooze = onSnoozeAlarm,
                 onDismiss = onDismissAlarm
@@ -513,29 +619,93 @@ fun ClockScreen(
     }
 }
 
+private fun resolveGlassHudPalette(isNight: Boolean): LcdPalette {
+    return if (isNight) {
+        LcdPalette(
+            background = Color(0xB81E2128),
+            wallTint = Color(0xC814161B),
+            clockPanelBg = Color(0xCC16181E),
+            inkPrimary = Color(0xFFF6C278),
+            inkSecondary = Color(0xFFC2B29C),
+            ghostSegment = Color(0xFF2B2F38),
+            borderStroke = Color(0x4DFFFFFF),
+            floorLine = Color(0xFF8C724A),
+            ambientGlow = Color(0xFFF5B461),
+            isNight = true,
+            tone0 = Color(0xFF15181E),
+            tone1 = Color(0x99252932),
+            tone2 = Color(0xB3343A47),
+            tone3 = Color(0xFFBEB09B),
+            tone4 = Color(0xFFF6C278),
+            lampGlow = Color(0xFFF8CB8A)
+        )
+    } else {
+        LcdPalette(
+            background = Color(0xB3FFFFFF),
+            wallTint = Color(0xCCF3EFE7),
+            clockPanelBg = Color(0xD9F5F2EB),
+            inkPrimary = Color(0xFF1D2127),
+            inkSecondary = Color(0xFF535962),
+            ghostSegment = Color(0xFFD5D0C6),
+            borderStroke = Color(0x4520252C),
+            floorLine = Color(0xFF31373F),
+            ambientGlow = Color(0xFFFFFFFF),
+            isNight = false,
+            tone0 = Color(0xFFF8F6F1),
+            tone1 = Color(0xA6E4DFD5),
+            tone2 = Color(0xBFCBC4B8),
+            tone3 = Color(0xFF535962),
+            tone4 = Color(0xFF1E2228),
+            lampGlow = Color(0xFFFFFFFF)
+        )
+    }
+}
+
 @Composable
-private fun FloatingLcdTopHud(
+private fun FloatingTopHud(
     palette: LcdPalette,
+    isModern3D: Boolean,
     layout: ClockLayout,
     themeMode: ClockThemeMode,
+    focusState: FocusTimerState,
+    ambientSoundEnabled: Boolean,
     isAlarmRinging: Boolean,
     isAlarmSnoozed: Boolean,
     backlightActive: Boolean,
     compact: Boolean,
     onToggleLayout: () -> Unit,
     onToggleTheme: () -> Unit,
+    onToggleFocus: () -> Unit,
+    onResetFocus: () -> Unit,
+    onToggleAmbientSound: () -> Unit,
     onLightOrSnooze: () -> Unit,
     onDismissSnoozedAlarm: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val containerShape = RoundedCornerShape(if (isModern3D) 18.dp else 10.dp)
+    val containerColor = if (isModern3D) {
+        palette.clockPanelBg
+    } else {
+        palette.clockPanelBg.copy(alpha = 0.95f)
+    }
+    val borderColor = if (isModern3D) {
+        if (palette.isNight) Color(0x42FFFFFF) else Color(0x66FFFFFF)
+    } else {
+        palette.inkPrimary
+    }
+    val borderWidth = if (isModern3D) 1.dp else 1.5.dp
+    val chipCorner = if (isModern3D) 11.dp else 6.dp
+
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = palette.clockPanelBg.copy(alpha = 0.95f),
-        border = BorderStroke(1.5.dp, palette.inkPrimary),
-        shadowElevation = if (palette.isNight) 0.dp else 4.dp
+        shape = containerShape,
+        color = containerColor,
+        border = BorderStroke(borderWidth, borderColor),
+        shadowElevation = if (isModern3D) 10.dp else if (palette.isNight) 0.dp else 4.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = if (isModern3D) 10.dp else 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -549,7 +719,7 @@ private fun FloatingLcdTopHud(
                     }
                 },
                 palette = palette,
-                modifier = Modifier.width(if (compact) 114.dp else 132.dp),
+                modifier = Modifier.width(if (compact) 108.dp else 126.dp),
                 compact = true
             )
 
@@ -563,16 +733,40 @@ private fun FloatingLcdTopHud(
                     }
                 },
                 palette = palette,
-                modifier = Modifier.width(if (compact) 96.dp else 112.dp),
+                modifier = Modifier.width(if (compact) 90.dp else 106.dp),
                 compact = true
+            )
+
+            // Focus / Pomodoro Timer Pill
+            FocusHudControl(
+                palette = palette,
+                focusState = focusState,
+                compact = compact,
+                cornerDp = chipCorner,
+                onToggleFocus = onToggleFocus,
+                onResetFocus = onResetFocus
+            )
+
+            // Ambient Soundscape Quick Toggle Icon
+            HudChipButton(
+                palette = palette,
+                icon = if (ambientSoundEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+                label = "",
+                contentDescription = if (ambientSoundEnabled) "Mute ambient soundscape" else "Enable ambient soundscape",
+                compact = true,
+                highlighted = ambientSoundEnabled,
+                cornerDp = chipCorner,
+                onClick = onToggleAmbientSound
             )
 
             HudChipButton(
                 palette = palette,
                 icon = if (isAlarmRinging) Icons.Outlined.Snooze else Icons.Outlined.WbSunny,
                 label = if (isAlarmRinging) "SNOOZE" else "LIGHT",
+                contentDescription = if (isAlarmRinging) "Snooze alarm" else "Boost light",
                 compact = compact,
                 highlighted = backlightActive || isAlarmRinging,
+                cornerDp = chipCorner,
                 onClick = onLightOrSnooze
             )
 
@@ -581,8 +775,10 @@ private fun FloatingLcdTopHud(
                     palette = palette,
                     icon = Icons.Outlined.AlarmOff,
                     label = "STOP",
+                    contentDescription = "Dismiss snoozed alarm",
                     compact = compact,
                     highlighted = true,
+                    cornerDp = chipCorner,
                     onClick = onDismissSnoozedAlarm
                 )
             }
@@ -591,8 +787,10 @@ private fun FloatingLcdTopHud(
                 palette = palette,
                 icon = Icons.Outlined.Settings,
                 label = if (compact) "" else "SETTINGS",
+                contentDescription = "Settings",
                 compact = compact,
                 highlighted = false,
+                cornerDp = chipCorner,
                 onClick = onOpenSettings
             )
         }
@@ -600,30 +798,91 @@ private fun FloatingLcdTopHud(
 }
 
 @Composable
+private fun FocusHudControl(
+    palette: LcdPalette,
+    focusState: FocusTimerState,
+    compact: Boolean,
+    cornerDp: androidx.compose.ui.unit.Dp,
+    onToggleFocus: () -> Unit,
+    onResetFocus: () -> Unit
+) {
+    val label = if (focusState.isActive) {
+        formatFocusCountdown(focusState.remainingSeconds)
+    } else if (compact) {
+        "${focusState.durationMinutes}m"
+    } else {
+        "FOCUS ${focusState.durationMinutes}m"
+    }
+    val icon = when {
+        !focusState.isActive -> Icons.Outlined.Timer
+        focusState.isPaused -> Icons.Outlined.PlayArrow
+        else -> Icons.Outlined.Pause
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HudChipButton(
+            palette = palette,
+            icon = icon,
+            label = label,
+            contentDescription = if (focusState.isActive) "Pause or resume focus timer" else "Start focus timer",
+            compact = compact,
+            highlighted = focusState.isActive && !focusState.isPaused,
+            cornerDp = cornerDp,
+            onClick = onToggleFocus
+        )
+        if (focusState.isActive) {
+            HudChipButton(
+                palette = palette,
+                icon = Icons.Outlined.Refresh,
+                label = "",
+                contentDescription = "Reset focus timer",
+                compact = true,
+                highlighted = false,
+                cornerDp = cornerDp,
+                onClick = onResetFocus
+            )
+        }
+    }
+}
+
+private fun formatFocusCountdown(remainingSeconds: Int): String {
+    val safe = remainingSeconds.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+@Composable
 private fun HudChipButton(
     palette: LcdPalette,
     icon: ImageVector,
     label: String,
+    contentDescription: String,
     compact: Boolean,
     highlighted: Boolean,
+    cornerDp: androidx.compose.ui.unit.Dp = 6.dp,
     onClick: () -> Unit
 ) {
     val bgColor = if (highlighted) palette.inkPrimary else palette.background
-    val fgColor = if (highlighted) palette.background else palette.inkPrimary
+    val fgColor = if (highlighted) palette.tone0 else palette.inkPrimary
+    val shape = RoundedCornerShape(cornerDp)
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(shape)
             .background(bgColor)
-            .border(1.dp, palette.borderStroke, RoundedCornerShape(6.dp))
+            .border(1.dp, palette.borderStroke, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 8.dp else 11.dp, vertical = 7.dp),
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label.ifBlank { "Settings" },
+            contentDescription = contentDescription,
             tint = fgColor,
             modifier = Modifier.size(16.dp)
         )
@@ -635,7 +894,7 @@ private fun HudChipButton(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
-                letterSpacing = 0.8.sp
+                letterSpacing = 0.7.sp
             )
         }
     }
@@ -690,13 +949,13 @@ private fun AlarmRingingOverlay(
                     Icon(
                         imageVector = Icons.Outlined.Snooze,
                         contentDescription = null,
-                        tint = palette.background,
+                        tint = palette.tone0,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "SNOOZE ${snoozeMinutes}M",
-                        color = palette.background,
+                        color = palette.tone0,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,

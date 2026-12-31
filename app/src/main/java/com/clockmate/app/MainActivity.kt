@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyImmersiveFullscreen()
+        viewModel.onAppForegrounded()
+    }
+
+    override fun onPause() {
+        viewModel.onAppBackgrounded()
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -180,6 +186,7 @@ private fun ClockMateRoot(viewModel: ClockViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val weather by viewModel.weather.collectAsStateWithLifecycle()
     val alarmState by viewModel.alarmState.collectAsStateWithLifecycle()
+    val focusState by viewModel.focusState.collectAsStateWithLifecycle()
     val citySearchResults by viewModel.citySearchResults.collectAsStateWithLifecycle()
     val isSearchingCity by viewModel.isSearchingCity.collectAsStateWithLifecycle()
     val isCharging by viewModel.isCharging.collectAsStateWithLifecycle()
@@ -285,7 +292,15 @@ private fun ClockMateRoot(viewModel: ClockViewModel) {
                     onSetSimulatedMinuteOfDay = { viewModel.setSimulatedMinuteOfDay(it) },
                     onClearSimulation = { viewModel.clearSimulation() },
                     onSetSimulatedWeather = { viewModel.setSimulatedWeather(it) },
-                    onPreviewSimulationOnClock = { showSettings = false }
+                    onPreviewSimulationOnClock = { showSettings = false },
+                    focusState = focusState,
+                    onSetRenderStyle = { viewModel.setRenderStyle(it) },
+                    onSetParallaxEnabled = { viewModel.setParallaxEnabled(it) },
+                    onSetAmbientSoundEnabled = { viewModel.setAmbientSoundEnabled(it) },
+                    onSetAmbientSoundVolume = { viewModel.setAmbientSoundVolume(it) },
+                    onSetFocusDurationMinutes = { viewModel.setFocusDurationMinutes(it) },
+                    onStartOrToggleFocus = { viewModel.togglePauseFocus() },
+                    onResetFocus = { viewModel.resetFocusTimer() }
                 )
             } else {
                 ClockScreen(
@@ -304,7 +319,11 @@ private fun ClockMateRoot(viewModel: ClockViewModel) {
                     onOpenSettings = { showSettings = true },
                     onSnoozeAlarm = { viewModel.snoozeActiveAlarm() },
                     onDismissAlarm = { viewModel.dismissActiveAlarm() },
-                    onExitSimulation = { viewModel.clearSimulation() }
+                    onExitSimulation = { viewModel.clearSimulation() },
+                    focusState = focusState,
+                    onToggleFocus = { viewModel.togglePauseFocus() },
+                    onResetFocus = { viewModel.resetFocusTimer() },
+                    onToggleAmbientSound = { viewModel.toggleAmbientSound() }
                 )
             }
         }

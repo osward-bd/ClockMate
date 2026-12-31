@@ -1,8 +1,18 @@
-# ClockMate — Living Tabletop LCD Alarm Clock
+# ClockMate v3.0.0 — Modern 3D Architectural & Frosted-Glass Clock Edition
 
-A native Android (**Kotlin / Jetpack Compose**) bedside and office tabletop digital alarm clock that turns any Android phone or tablet (Android 5.0–15) into a classic monochrome LCD desk clock inhabited by two autonomous pixel-art characters.
+A native Android (**Kotlin / Jetpack Compose**) bedside and office tabletop digital alarm clock for Android 5.0–15 (`minSdk 21`–`targetSdk 35`) combining a real-time **3D architectural dollhouse & frosted-glass clock** with the classic **2D monochrome LCD pixel** edition.
 
-## Features
+## What's New in v3.0.0
+
+- **`3D MODERN ↔ 2D PIXEL` Style Slider**: Seamlessly switch between the new **3D Modern Architectural** renderer (default) and the classic **2D Pixel LCD** clock at any time from the top bar or Settings.
+- **Maarten Baas Depth-Blurred Frosted-Glass Clock Mechanic**: A recessed architectural translucent glass clock wall where the Clock Mechanic walks behind the frosted glass—softly depth-blurred when deep inside the catwalk and sharpening into crisp focus as they step up to press glowing LED bars flush against the pane at `:53 → :00` (with 2-person helper crew on multi-digit rollovers).
+- **Quartz Brown Metallic Honda ADV 160**: Custom 3D metallic-shaded scooter for the daily commute with warm clearcoat highlights, tall adjustable windscreen, twin LED DRLs, stepped seat, dual rear shocks, upswept exhaust, and smooth road parallax.
+- **Connected Multi-Room 3D Apartment & 4 Natural Sleep Poses**: Seamless architectural apartment linking entryway, living room, kitchen, and bedroom with dynamic lighting, plus 4 natural rotating sleep poses (`Back Sleep`, `Side Curl`, `Starfish`, `Stomach Sleep`) with gentle breathing motion.
+- **Focus Bezel Timer**: Integrated tabletop Pomodoro/focus countdown rendered directly along the clock bezel with subtle progress glow.
+- **Procedural Ambient Soundscape**: Built-in zero-asset synthesized ambient audio (rain, lo-fi room hum, night crickets, mechanical ticks) mixed live on-device.
+- **Android Screen Saver (`DreamService`)**: Runs natively as a docked/charging Android Daydream screen saver directly from Android Display Settings.
+
+## Classic & Shared Features
 
 - **Classic Wall-Mounted Tabletop LCD Clock (`HH:MM` Only)**
   - Bold beveled 7-segment digits with subtle unlit LCD ghost segments, blinking colon, `AM/PM` or `24H` toggle, and stacked `ALARM`, `MONTH | DATE`, and `TEMP` readouts (no seconds or milliseconds).

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,6 +20,7 @@ import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
 import com.clockmate.app.model.DailySchedule
 import com.clockmate.app.model.NightGlowTint
+import com.clockmate.app.model.RenderStyle
 import com.clockmate.app.model.TempUnit
 import com.clockmate.app.model.TimeOfDay
 import com.clockmate.app.model.WeatherCondition
@@ -176,7 +178,15 @@ class SettingsRepository(private val context: Context) {
             weatherCity = prefs[Keys.WEATHER_CITY] ?: defaults.weatherCity,
             weatherLat = prefs[Keys.WEATHER_LAT] ?: defaults.weatherLat,
             weatherLon = prefs[Keys.WEATHER_LON] ?: defaults.weatherLon,
-            manualTempCelsius = prefs[Keys.MANUAL_TEMP_CELSIUS] ?: defaults.manualTempCelsius
+            manualTempCelsius = prefs[Keys.MANUAL_TEMP_CELSIUS] ?: defaults.manualTempCelsius,
+            renderStyle = parseEnum(prefs[Keys.RENDER_STYLE], defaults.renderStyle),
+            ambientSoundEnabled = prefs[Keys.AMBIENT_SOUND_ENABLED]
+                ?: defaults.ambientSoundEnabled,
+            ambientSoundVolume = (prefs[Keys.AMBIENT_SOUND_VOLUME] ?: defaults.ambientSoundVolume)
+                .let { if (it.isNaN()) defaults.ambientSoundVolume else it.coerceIn(0f, 1f) },
+            parallaxEnabled = prefs[Keys.PARALLAX_ENABLED] ?: defaults.parallaxEnabled,
+            focusDurationMinutes = (prefs[Keys.FOCUS_DURATION_MINUTES]
+                ?: defaults.focusDurationMinutes).coerceIn(1, 180)
         )
     }
 
@@ -229,6 +239,16 @@ class SettingsRepository(private val context: Context) {
         prefs[Keys.WEATHER_LAT] = settings.weatherLat
         prefs[Keys.WEATHER_LON] = settings.weatherLon
         prefs[Keys.MANUAL_TEMP_CELSIUS] = settings.manualTempCelsius
+
+        prefs[Keys.RENDER_STYLE] = settings.renderStyle.name
+        prefs[Keys.AMBIENT_SOUND_ENABLED] = settings.ambientSoundEnabled
+        prefs[Keys.AMBIENT_SOUND_VOLUME] = if (settings.ambientSoundVolume.isNaN()) {
+            0.35f
+        } else {
+            settings.ambientSoundVolume.coerceIn(0f, 1f)
+        }
+        prefs[Keys.PARALLAX_ENABLED] = settings.parallaxEnabled
+        prefs[Keys.FOCUS_DURATION_MINUTES] = settings.focusDurationMinutes.coerceIn(1, 180)
     }
 
     private fun readWeather(prefs: Preferences): WeatherState {
@@ -312,6 +332,12 @@ class SettingsRepository(private val context: Context) {
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val MANUAL_TEMP_CELSIUS = doublePreferencesKey("manual_temp_celsius")
+
+        val RENDER_STYLE = stringPreferencesKey("render_style")
+        val AMBIENT_SOUND_ENABLED = booleanPreferencesKey("ambient_sound_enabled")
+        val AMBIENT_SOUND_VOLUME = floatPreferencesKey("ambient_sound_volume")
+        val PARALLAX_ENABLED = booleanPreferencesKey("parallax_enabled")
+        val FOCUS_DURATION_MINUTES = intPreferencesKey("focus_duration_minutes")
 
         val WEATHER_CACHED_CITY = stringPreferencesKey("weather_cached_city")
         val WEATHER_CACHED_LAT = doublePreferencesKey("weather_cached_lat")

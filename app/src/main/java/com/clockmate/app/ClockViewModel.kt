@@ -6,19 +6,24 @@ import androidx.lifecycle.viewModelScope
 import com.clockmate.app.alarm.AlarmPlaybackService
 import com.clockmate.app.alarm.AlarmScheduler
 import com.clockmate.app.alarm.AlarmStateBus
+import com.clockmate.app.audio.AcousticScene
+import com.clockmate.app.audio.AmbientSoundscapeEngine
 import com.clockmate.app.clock.ClockDigitRenderState
 import com.clockmate.app.clock.ClockMechanicController
 import com.clockmate.app.data.SettingsRepository
 import com.clockmate.app.life.AutonomousBuddyEngine
 import com.clockmate.app.life.DailyScheduleResolver
 import com.clockmate.app.model.AlarmConfig
+import com.clockmate.app.model.BuddyActivity
 import com.clockmate.app.model.BuddyRenderState
 import com.clockmate.app.model.ClockLayout
 import com.clockmate.app.model.ClockSettings
 import com.clockmate.app.model.ClockThemeMode
 import com.clockmate.app.model.DailyPhase
 import com.clockmate.app.model.DailySchedule
+import com.clockmate.app.model.FocusTimerState
 import com.clockmate.app.model.NightGlowTint
+import com.clockmate.app.model.RenderStyle
 import com.clockmate.app.model.TempUnit
 import com.clockmate.app.model.WeatherCondition
 import com.clockmate.app.model.WeatherState
@@ -60,6 +65,7 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
     private val mechanicController = ClockMechanicController()
     private val scheduleResolver = DailyScheduleResolver()
     private val buddyEngine = AutonomousBuddyEngine(scheduleResolver)
+    private val soundEngine = AmbientSoundscapeEngine()
 
     private data class MechanicPreviewSession(
         val startedAtWallMs: Long,
@@ -126,6 +132,9 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
 
     val alarmState: StateFlow<AlarmStateBus.AlarmRuntimeState> = AlarmStateBus.state
 
+    private val _focusState = MutableStateFlow(FocusTimerState())
+    val focusState: StateFlow<FocusTimerState> = _focusState.asStateFlow()
+
     private val _citySearchResults = MutableStateFlow<List<OpenMeteoClient.CityResult>>(emptyList())
     val citySearchResults: StateFlow<List<OpenMeteoClient.CityResult>> =
         _citySearchResults.asStateFlow()
@@ -152,12 +161,47 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
      */
     private val _manualThemeOverride = MutableStateFlow<Pair<Boolean, ClockThemeMode>?>(null)
 
+    // Ambient soundscape lifecycle & change-detection state
+    @Volatile
+    private var isAppForegrounded: Boolean = true
+
+    @Volatile
+    private var lastBuddyLampOn: Boolean? = null
+
+    @Volatile
+    private var lastAudioEnabled: Boolean = false
+
+    @Volatile
+    private var lastAudioVolume: Float = -1f
+
+    @Volatile
+    private var lastAcousticScene: AcousticScene = AcousticScene.OFFICE_CALM
+
+    @Volatile
+    private var lastAudioRaining: Boolean = false
+
+    private var focusTimerJob: Job? = null
     private var citySearchJob: Job? = null
     private var weatherFetchJob: Job? = null
 
     init {
         startWeatherRefreshLoop()
         syncInitialAlarmSchedule()
+        syncIdleFocusDuration()
+    }
+
+    private fun syncIdleFocusDuration() {
+        viewModelScope.launch {
+            settings.collect { current ->
+                val activeFocus = _focusState.value
+                if (!activeFocus.isActive && activeFocus.durationMinutes != current.focusDurationMinutes) {
+                    _focusState.value = activeFocus.copy(
+                        durationMinutes = current.focusDurationMinutes,
+                        remainingSeconds = 0
+                    )
+                }
+            }
+        }
     }
 
     private fun syncInitialAlarmSchedule() {
@@ -279,6 +323,16 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             baseWeather
         }
+
+        updateSoundscape(
+            phase = buddyState.phase,
+            activity = buddyState.activity,
+            weatherCondition = effectiveWeather.weatherCondition,
+            ambientEnabled = effectiveSettings.ambientSoundEnabled,
+            ambientVolume = effectiveSettings.ambientSoundVolume,
+            isAlarmRinging = currentAlarm.isRinging,
+            lampOn = buddyState.lampOn
+        )
 
         return ClockFrameSnapshot(
             effectiveTime = effectiveTime,
@@ -563,6 +617,232 @@ class ClockViewModel(application: Application) : AndroidViewModel(application) {
                 lon = current.weatherLon
             )
         }
+    }
+
+    // --- Focus / Pomodoro Timer ---
+
+    fun startFocusTimer(durationMinutes: Int = settings.value.focusDurationMinutes) {
+        val safeMinutes = durationMinutes.coerceIn(1, 180)
+        focusTimerJob?.cancel()
+        _focusState.value = FocusTimerState(
+            isActive = true,
+            isPaused = false,
+            durationMinutes = safeMinutes,
+            remainingSeconds = safeMinutes * 60
+        )
+        launchFocusCountdownLoop()
+    }
+
+    fun togglePauseFocus() {
+        val current = _focusState.value
+        if (!current.isActive) {
+            startFocusTimer(settings.value.focusDurationMinutes)
+            return
+        }
+        val nextPaused = !current.isPaused
+        _focusState.value = current.copy(isPaused = nextPaused)
+        if (!nextPaused && (focusTimerJob == null || focusTimerJob?.isActive != true)) {
+            launchFocusCountdownLoop()
+        }
+    }
+
+    fun resetFocusTimer() {
+        focusTimerJob?.cancel()
+        focusTimerJob = null
+        _focusState.value = FocusTimerState(
+            isActive = false,
+            isPaused = false,
+            durationMinutes = settings.value.focusDurationMinutes,
+            remainingSeconds = 0
+        )
+    }
+
+    private fun launchFocusCountdownLoop() {
+        focusTimerJob?.cancel()
+        focusTimerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                val state = _focusState.value
+                if (!state.isActive) break
+                if (state.isPaused) continue
+                val nextRemaining = (state.remainingSeconds - 1).coerceAtLeast(0)
+                if (nextRemaining <= 0) {
+                    _focusState.value = FocusTimerState(
+                        isActive = false,
+                        isPaused = false,
+                        durationMinutes = settings.value.focusDurationMinutes,
+                        remainingSeconds = 0
+                    )
+                    break
+                } else {
+                    _focusState.value = state.copy(remainingSeconds = nextRemaining)
+                }
+            }
+        }
+    }
+
+    // --- v3.0.0 Display, Parallax & Ambience Setters ---
+
+    fun setRenderStyle(style: RenderStyle) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(renderStyle = style) }
+        }
+    }
+
+    fun setAmbientSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(ambientSoundEnabled = enabled) }
+        }
+        applySoundEngineState(
+            enabled = enabled && isAppForegrounded && !alarmState.value.isRinging,
+            volume = settings.value.ambientSoundVolume,
+            scene = lastAcousticScene,
+            isRaining = lastAudioRaining
+        )
+    }
+
+    fun toggleAmbientSound() {
+        setAmbientSoundEnabled(!settings.value.ambientSoundEnabled)
+    }
+
+    fun setAmbientSoundVolume(volume: Float) {
+        val clamped = if (volume.isNaN()) 0.35f else volume.coerceIn(0f, 1f)
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(ambientSoundVolume = clamped) }
+        }
+        applySoundEngineState(
+            enabled = settings.value.ambientSoundEnabled && isAppForegrounded && !alarmState.value.isRinging,
+            volume = clamped,
+            scene = lastAcousticScene,
+            isRaining = lastAudioRaining
+        )
+    }
+
+    fun setParallaxEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(parallaxEnabled = enabled) }
+        }
+    }
+
+    fun setFocusDurationMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 180)
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(focusDurationMinutes = clamped) }
+        }
+        val currentFocus = _focusState.value
+        if (!currentFocus.isActive) {
+            _focusState.value = currentFocus.copy(
+                durationMinutes = clamped,
+                remainingSeconds = 0
+            )
+        }
+    }
+
+    // --- Ambient Soundscape Engine Lifecycle & Sync ---
+
+    fun onAppBackgrounded() {
+        isAppForegrounded = false
+        applySoundEngineState(
+            enabled = false,
+            volume = settings.value.ambientSoundVolume,
+            scene = lastAcousticScene,
+            isRaining = lastAudioRaining
+        )
+    }
+
+    fun onAppForegrounded() {
+        isAppForegrounded = true
+        val current = settings.value
+        applySoundEngineState(
+            enabled = current.ambientSoundEnabled && !alarmState.value.isRinging,
+            volume = current.ambientSoundVolume,
+            scene = lastAcousticScene,
+            isRaining = lastAudioRaining
+        )
+    }
+
+    fun updateSoundscape(
+        phase: DailyPhase,
+        activity: BuddyActivity,
+        weatherCondition: WeatherCondition,
+        ambientEnabled: Boolean,
+        ambientVolume: Float,
+        isAlarmRinging: Boolean,
+        lampOn: Boolean
+    ) {
+        val prevLamp = lastBuddyLampOn
+        lastBuddyLampOn = lampOn
+        if (prevLamp == true && !lampOn && activity == BuddyActivity.TURNING_OFF_LAMP) {
+            soundEngine.triggerLampClick()
+        }
+
+        val scene = resolveAcousticScene(phase, activity)
+        val isRaining = weatherCondition == WeatherCondition.RAIN ||
+            weatherCondition == WeatherCondition.THUNDERSTORM
+        val effectiveEnabled = ambientEnabled && isAppForegrounded && !isAlarmRinging
+
+        applySoundEngineState(
+            enabled = effectiveEnabled,
+            volume = ambientVolume,
+            scene = scene,
+            isRaining = isRaining
+        )
+    }
+
+    private fun applySoundEngineState(
+        enabled: Boolean,
+        volume: Float,
+        scene: AcousticScene,
+        isRaining: Boolean
+    ) {
+        val safeVolume = if (volume.isNaN()) 0.35f else volume.coerceIn(0f, 1f)
+        if (
+            enabled == lastAudioEnabled &&
+            abs(safeVolume - lastAudioVolume) < 0.002f &&
+            scene == lastAcousticScene &&
+            isRaining == lastAudioRaining
+        ) {
+            return
+        }
+        lastAudioEnabled = enabled
+        lastAudioVolume = safeVolume
+        lastAcousticScene = scene
+        lastAudioRaining = isRaining
+        soundEngine.updateState(
+            enabled = enabled,
+            volume = safeVolume,
+            scene = scene,
+            isRaining = isRaining
+        )
+    }
+
+    private fun resolveAcousticScene(
+        phase: DailyPhase,
+        activity: BuddyActivity
+    ): AcousticScene {
+        return when {
+            activity == BuddyActivity.RIDING_ADV160_HOME ||
+                activity == BuddyActivity.RIDING_ADV160_TO_WORK ||
+                activity == BuddyActivity.MOUNTING_ADV160_HOME ||
+                activity == BuddyActivity.MOUNTING_ADV160_OFFICE ||
+                phase == DailyPhase.COMMUTING_TO_WORK ||
+                phase == DailyPhase.MOTORCYCLE_COMMUTE_HOME -> AcousticScene.ADV160_COMMUTE
+
+            phase == DailyPhase.SLEEPING ||
+                activity == BuddyActivity.SLEEPING_IN_BED ||
+                activity == BuddyActivity.SNOOZED_UNDER_BLANKET -> AcousticScene.NIGHT_SLEEP
+
+            phase == DailyPhase.WORKING ||
+                phase == DailyPhase.SCHEDULED_BREAK -> AcousticScene.OFFICE_CALM
+
+            else -> AcousticScene.HOME_COZY
+        }
+    }
+
+    override fun onCleared() {
+        focusTimerJob?.cancel()
+        soundEngine.release()
+        super.onCleared()
     }
 
     companion object {

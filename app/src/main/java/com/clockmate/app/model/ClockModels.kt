@@ -113,6 +113,25 @@ data class WeatherState(
     }
 }
 
+enum class RenderStyle {
+    MODERN_3D,
+    CLASSIC_2D_LCD
+}
+
+data class FocusTimerState(
+    val isActive: Boolean = false,
+    val isPaused: Boolean = false,
+    val durationMinutes: Int = 25,
+    val remainingSeconds: Int = 0
+) {
+    val progress: Float
+        get() = if (durationMinutes <= 0) {
+            0f
+        } else {
+            (1f - remainingSeconds.toFloat() / (durationMinutes * 60f)).coerceIn(0f, 1f)
+        }
+}
+
 data class ClockSettings(
     val layout: ClockLayout = ClockLayout.UNIFIED_LCD,
     val themeMode: ClockThemeMode = ClockThemeMode.DAY_LCD,
@@ -126,7 +145,12 @@ data class ClockSettings(
     val weatherCity: String = "Manila",
     val weatherLat: Double = 14.5995,
     val weatherLon: Double = 120.9842,
-    val manualTempCelsius: Double = 23.5
+    val manualTempCelsius: Double = 23.5,
+    val renderStyle: RenderStyle = RenderStyle.MODERN_3D,
+    val ambientSoundEnabled: Boolean = false,
+    val ambientSoundVolume: Float = 0.35f,
+    val parallaxEnabled: Boolean = true,
+    val focusDurationMinutes: Int = 25
 )
 
 enum class DailyPhase {
